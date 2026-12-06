@@ -40,17 +40,28 @@ library(broom)
 # data import + formatting ------------------------------------------------------------
 df <- read_excel("Diabetics.xlsx")
 df$diabetes <- 1
+if (!all(c("Insulin_Dose_Review_Status", "Documented_Post_Dx_Insulin_Days") %in% names(df))) {
+  df$Insulin_Dose_Review_Status <- "pending denominator"
+  df$Documented_Post_Dx_Insulin_Days <- NA_real_
+}
 
 # Use medication status to distinguish verified nonuse from unavailable doses.
 unknown_dex_dose <- which(df$Dexamethasone == 1 &
   df$Cumulative_Dex_Dose == 0 & df$Average_Dex_Dose == 0)
 df <- df %>%
   mutate(
-    across(c(Average_Daily_Ins_Dose, Cumulative_Ins_Dose), ~ case_when(
+    Cumulative_Ins_Dose = case_when(
       Post_Diagnosis_Insulin == 0 ~ 0,
-      Post_Diagnosis_Insulin == 1 & Ins_Dosing_Info_Avail == 1 ~ .x,
+      Post_Diagnosis_Insulin == 1 & Ins_Dosing_Info_Avail == 1 &
+        Insulin_Dose_Review_Status %in% c("reviewed", "pending denominator") ~ Cumulative_Ins_Dose,
       TRUE ~ NA_real_
-    )),
+    ),
+    Average_Daily_Ins_Dose = case_when(
+      Post_Diagnosis_Insulin == 0 ~ 0,
+      Insulin_Dose_Review_Status == "reviewed" & Documented_Post_Dx_Insulin_Days > 0 ~
+        Cumulative_Ins_Dose / na_if(Documented_Post_Dx_Insulin_Days, 0),
+      TRUE ~ NA_real_
+    ),
     across(c(Cumulative_Dex_Dose, Average_Dex_Dose), ~ replace(.x, unknown_dex_dose, NA_real_)),
     Baseline_KPS = as.numeric(na_if(as.character(Baseline_KPS), "N/A"))
   )
@@ -1350,153 +1361,165 @@ ggsave(
 )
 
 # Figure 6: insulin-dose testing (including permutation test) ------------------------------------------------------------
-f6_data <- diabetic %>% filter(!is.na(Survival_months), !is.na(Status))
+dose_users <- diabetic %>% filter(Post_Diagnosis_Insulin == 1, Ins_Dosing_Info_Avail == 1)
+dose_pending <- with(dose_users,
+  !(Insulin_Dose_Review_Status %in% c("reviewed", "excluded")) |
+  (Insulin_Dose_Review_Status %in% "reviewed" &
+     (!is.finite(Average_Daily_Ins_Dose) | !is.finite(Cumulative_Ins_Dose))))
+if (any(dose_pending)) {
+  message("Figure 6 deferred: ", sum(dose_pending), " of ", nrow(dose_users),
+          " documented insulin users await dose or treatment-day reconciliation.")
+} else {
+  f6_data <- diabetic %>%
+    filter(!is.na(Survival_months), !is.na(Status),
+           Post_Diagnosis_Insulin == 0 | Insulin_Dose_Review_Status == "reviewed")
 
-f6_daily <- f6_data %>%
-  filter(!is.na(Average_Daily_Ins_Dose)) %>%
-  mutate(Dose_Group = factor(Average_Daily_Ins_Dose > 10, levels = c(FALSE, TRUE),
-    labels = c("No or lower dose (<=10 units/day)", "Higher dose (>10 units/day)")))
+  f6_daily <- f6_data %>%
+    filter(!is.na(Average_Daily_Ins_Dose)) %>%
+    mutate(Dose_Group = factor(Average_Daily_Ins_Dose > 10, levels = c(FALSE, TRUE),
+      labels = c("No or lower dose (<=10 units/day)", "Higher dose (>10 units/day)")))
 
-f6_cum <- f6_data %>%
-  filter(!is.na(Cumulative_Ins_Dose)) %>%
-  mutate(Dose_Group = factor(Cumulative_Ins_Dose > 50, levels = c(FALSE, TRUE),
-    labels = c("No or lower dose (<=50 units)", "Higher dose (>50 units)")))
+  f6_cum <- f6_data %>%
+    filter(!is.na(Cumulative_Ins_Dose)) %>%
+    mutate(Dose_Group = factor(Cumulative_Ins_Dose > 50, levels = c(FALSE, TRUE),
+      labels = c("No or lower dose (<=50 units)", "Higher dose (>50 units)")))
 
-test_dose_cutoff_search <- function(data, dose) {
-  cutoffs <- unique(quantile(dose, probs = seq(0.2, 0.8, by = 0.05)))
-  cutoffs <- cutoffs[cutoffs < max(dose)]
-  if (length(cutoffs) == 0) {
-    stop("The insulin dose cutoff search requires at least two distinct dose values.")
+  test_dose_cutoff_search <- function(data, dose) {
+    cutoffs <- unique(quantile(dose, probs = seq(0.2, 0.8, by = 0.05)))
+    cutoffs <- cutoffs[cutoffs < max(dose)]
+    if (length(cutoffs) == 0) {
+      stop("The insulin dose cutoff search requires at least two distinct dose values.")
+    }
+
+    # Keep follow-up time and event status paired when permuting outcomes.
+    outcomes <- data[, c("Survival_months", "Status")]
+    max_logrank <- function(outcomes) {
+      stats <- vapply(cutoffs, function(cutoff) {
+        outcomes$group <- dose > cutoff
+        survdiff(Surv(Survival_months, Status) ~ group, data = outcomes)$chisq
+      }, numeric(1))
+      max(c(0, stats), na.rm = TRUE)
+    }
+
+    observed <- max_logrank(outcomes)
+    n_permutations <- 1000L
+    set.seed(2026)
+    permuted <- replicate(n_permutations, max_logrank(outcomes[sample.int(nrow(outcomes)), ]))
+    exceedances <- sum(permuted >= observed)
+    # Use a finite-simulation p-value, including when no permutation reaches the observed statistic.
+    p_value <- (exceedances + 1) / (n_permutations + 1)
+
+    list(n = nrow(data), max_stat = observed, exceedances = exceedances,
+         n_permutations = n_permutations, p_value = p_value)
   }
 
-  # Keep follow-up time and event status paired when permuting outcomes.
-  outcomes <- data[, c("Survival_months", "Status")]
-  max_logrank <- function(outcomes) {
-    stats <- vapply(cutoffs, function(cutoff) {
-      outcomes$group <- dose > cutoff
-      survdiff(Surv(Survival_months, Status) ~ group, data = outcomes)$chisq
-    }, numeric(1))
-    max(c(0, stats), na.rm = TRUE)
+  daily_cutoff_test <- test_dose_cutoff_search(f6_daily, f6_daily$Average_Daily_Ins_Dose)
+  cum_cutoff_test <- test_dose_cutoff_search(f6_cum, f6_cum$Cumulative_Ins_Dose)
+
+  format_cutoff_search <- function(result) {
+    sprintf("Cutoff-search permutation p = %.4f\n%d of %d at least as extreme",
+            result$p_value, result$exceedances, result$n_permutations)
   }
 
-  observed <- max_logrank(outcomes)
-  n_permutations <- 1000L
-  set.seed(2026)
-  permuted <- replicate(n_permutations, max_logrank(outcomes[sample.int(nrow(outcomes)), ]))
-  exceedances <- sum(permuted >= observed)
-  # Use a finite-simulation p-value, including when no permutation reaches the observed statistic.
-  p_value <- (exceedances + 1) / (n_permutations + 1)
-
-  list(n = nrow(data), max_stat = observed, exceedances = exceedances,
-       n_permutations = n_permutations, p_value = p_value)
-}
-
-daily_cutoff_test <- test_dose_cutoff_search(f6_daily, f6_daily$Average_Daily_Ins_Dose)
-cum_cutoff_test <- test_dose_cutoff_search(f6_cum, f6_cum$Cumulative_Ins_Dose)
-
-format_cutoff_search <- function(result) {
-  sprintf("Cutoff-search permutation p = %.4f\n%d of %d at least as extreme",
-          result$p_value, result$exceedances, result$n_permutations)
-}
-
-hist_theme <- theme_bw() + theme(
-  plot.title = element_text(face = "bold", hjust = 0.5),
-  panel.grid.minor = element_blank()
-)
-
-p6a <- ggplot(f6_daily, aes(x = Average_Daily_Ins_Dose)) +
-  geom_histogram(binwidth = 5, fill = "#87CEEB", color = "black") +
-  labs(tag = "A", x = "Average Daily Insulin (units/day)", y = "Count") +
-  hist_theme +
-  theme(plot.tag = element_text(face = "bold", size = 16))
-
-p6c <- ggplot(f6_cum, aes(x = Cumulative_Ins_Dose)) +
-  geom_histogram(bins = 40, fill = "#87CEEB", color = "black") +
-  scale_x_continuous(
-    trans = "log1p", 
-    labels = scales::comma,
-    breaks = c(0, 50, 500, 2500, 10000, 25000)
-  ) +
-  labs(tag = "C", x = "Cumulative Insulin (units, log-scaled)", y = "Count") +
-  hist_theme +
-  theme(plot.tag = element_text(face = "bold", size = 16))
-
-fit_6b <- survfit(Surv(Survival_months, Status) ~ Dose_Group, data = f6_daily)
-p6b <- ggsurvplot(
-  fit_6b,
-  data = f6_daily,
-  conf.int = TRUE,
-  pval = format_cutoff_search(daily_cutoff_test),
-  pval.coord = c(23, 0.60),
-  pval.size =3.5,
-  palette = c("#87CEEB", "#FF0000"), 
-  legend.title = "",
-  legend.labs = sprintf("%s (n = %d)", levels(f6_daily$Dose_Group), fit_6b$n),
-  legend = c(0.6, 0.85),
-  xlim = c(0, 50),
-  xlab = "Time (months)",
-  ggtheme = hist_theme
-)
-p6b$plot <- p6b$plot + labs(tag = "B") + theme(plot.tag = element_text(face = "bold", size = 16))
-
-fit_6d <- survfit(Surv(Survival_months, Status) ~ Dose_Group, data = f6_cum)
-p6d <- ggsurvplot(
-  fit_6d,
-  data = f6_cum,
-  conf.int = TRUE,
-  pval = format_cutoff_search(cum_cutoff_test),
-  pval.coord = c(23, 0.60),
-  pval.size = 3.5,
-  palette = c("#87CEEB", "#FF0000"),
-  legend.title = "",
-  legend.labs = sprintf("%s (n = %d)", levels(f6_cum$Dose_Group), fit_6d$n),
-  legend = c(0.6, 0.85),
-  xlim = c(0, 50),
-  xlab = "Time (months)",
-  ggtheme = hist_theme
-)
-p6d$plot <- p6d$plot + labs(tag = "D") + theme(plot.tag = element_text(face = "bold", size = 16))
-
-
-figure6_legend <- paste0(
-  "**Figure 6**: Exploratory comparisons of no or lower insulin dose versus higher dose. ",
-  "Distributions **(A, C)** and survival curves **(B, D)** include verified nonuse and documented doses. ",
-  "The curves use historical cutoffs of 10 units/day **(B)** and 50 units **(D)**. ",
-  "The permutation p-values test the maximum statistic across the cutoff search. ",
-  "Average daily dose uses the historical survival-day denominator."
-)
-
-layout_fig6 <- "
-AB
-CD
-"
-
-combined_fig6 <- (p6a + p6b$plot + p6c + p6d$plot) +
-  plot_layout(design = layout_fig6) +
-  plot_annotation(
-    title = 'Figure 6',
-    caption = figure6_legend,
-    theme = theme(
-      plot.title = element_text(size = 16, face = "bold", color = "black"),
-      plot.caption = element_textbox_simple(
-        size = 16,
-        lineheight = 1.2,
-        padding = margin(t = 10, r = 10, b = 10, l = 10),
-        margin = margin(t = 20, r = 0, b = 0, l = 0),
-        fill = "white"
-      )
-    )
+  hist_theme <- theme_bw() + theme(
+    plot.title = element_text(face = "bold", hjust = 0.5),
+    panel.grid.minor = element_blank()
   )
 
-ggsave(
-  filename = "Figure 6.png",
-  plot = combined_fig6,
-  device = "png",
-  width = 12,
-  height = 10,
-  units = "in",
-  dpi = 300
-)
+  p6a <- ggplot(f6_daily, aes(x = Average_Daily_Ins_Dose)) +
+    geom_histogram(binwidth = 5, fill = "#87CEEB", color = "black") +
+    labs(tag = "A", x = "Average Daily Insulin (units/day)", y = "Count") +
+    hist_theme +
+    theme(plot.tag = element_text(face = "bold", size = 16))
+
+  p6c <- ggplot(f6_cum, aes(x = Cumulative_Ins_Dose)) +
+    geom_histogram(bins = 40, fill = "#87CEEB", color = "black") +
+    scale_x_continuous(
+      trans = "log1p",
+      labels = scales::comma,
+      breaks = c(0, 50, 500, 2500, 10000, 25000)
+    ) +
+    labs(tag = "C", x = "Cumulative Insulin (units, log-scaled)", y = "Count") +
+    hist_theme +
+    theme(plot.tag = element_text(face = "bold", size = 16))
+
+  fit_6b <- survfit(Surv(Survival_months, Status) ~ Dose_Group, data = f6_daily)
+  p6b <- ggsurvplot(
+    fit_6b,
+    data = f6_daily,
+    conf.int = TRUE,
+    pval = format_cutoff_search(daily_cutoff_test),
+    pval.coord = c(23, 0.60),
+    pval.size =3.5,
+    palette = c("#87CEEB", "#FF0000"),
+    legend.title = "",
+    legend.labs = sprintf("%s (n = %d)", levels(f6_daily$Dose_Group), fit_6b$n),
+    legend = c(0.6, 0.85),
+    xlim = c(0, 50),
+    xlab = "Time (months)",
+    ggtheme = hist_theme
+  )
+  p6b$plot <- p6b$plot + labs(tag = "B") + theme(plot.tag = element_text(face = "bold", size = 16))
+
+  fit_6d <- survfit(Surv(Survival_months, Status) ~ Dose_Group, data = f6_cum)
+  p6d <- ggsurvplot(
+    fit_6d,
+    data = f6_cum,
+    conf.int = TRUE,
+    pval = format_cutoff_search(cum_cutoff_test),
+    pval.coord = c(23, 0.60),
+    pval.size = 3.5,
+    palette = c("#87CEEB", "#FF0000"),
+    legend.title = "",
+    legend.labs = sprintf("%s (n = %d)", levels(f6_cum$Dose_Group), fit_6d$n),
+    legend = c(0.6, 0.85),
+    xlim = c(0, 50),
+    xlab = "Time (months)",
+    ggtheme = hist_theme
+  )
+  p6d$plot <- p6d$plot + labs(tag = "D") + theme(plot.tag = element_text(face = "bold", size = 16))
+
+
+  figure6_legend <- paste0(
+    "**Figure 6**: Exploratory comparisons of no or lower insulin dose versus higher dose. ",
+    "Distributions **(A, C)** and survival curves **(B, D)** include verified nonuse and documented doses. ",
+    "The curves use historical cutoffs of 10 units/day **(B)** and 50 units **(D)**. ",
+    "The permutation p-values test the maximum statistic across the cutoff search. ",
+    "Average daily dose equals cumulative post-diagnosis units divided by distinct documented treatment days among users."
+  )
+
+  layout_fig6 <- "
+  AB
+  CD
+  "
+
+  combined_fig6 <- (p6a + p6b$plot + p6c + p6d$plot) +
+    plot_layout(design = layout_fig6) +
+    plot_annotation(
+      title = 'Figure 6',
+      caption = figure6_legend,
+      theme = theme(
+        plot.title = element_text(size = 16, face = "bold", color = "black"),
+        plot.caption = element_textbox_simple(
+          size = 16,
+          lineheight = 1.2,
+          padding = margin(t = 10, r = 10, b = 10, l = 10),
+          margin = margin(t = 20, r = 0, b = 0, l = 0),
+          fill = "white"
+        )
+      )
+    )
+
+  ggsave(
+    filename = "Figure 6.png",
+    plot = combined_fig6,
+    device = "png",
+    width = 12,
+    height = 10,
+    units = "in",
+    dpi = 300
+  )
+}
 
 
 
