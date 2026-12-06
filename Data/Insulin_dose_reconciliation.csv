@@ -1,0 +1,31 @@
+original_excel_row,previous_units,returned_units,units_from_revised_notes,documented_treatment_days,review_status
+72,15049,11835,11835.0,270,reviewed
+75,78,46,46.0,9,reviewed
+77,88,288,288.0,29,reviewed
+80,1618,936,936.0,54,reviewed
+83,4205,2693,2693.0,30,reviewed
+86,20037,7761,7761.0,,pending dose before diagnosis
+91,7796,1035,1035.0,,pending dose after death
+92,524,1384,1384.0,,pending scan subtotal exceeds revised total
+93,86,86,86.0,6,reviewed
+95,4614,5932,5932.0,111,reviewed
+98,112,4362,4362.0,176,reviewed
+99,1654,1473,1473.0,82,reviewed
+100,398,411,411.0,45,reviewed
+101,19200,1458,,,pending invalid dosing date
+105,390,398,398.0,37,reviewed
+108,2214,2174,2174.0,70,reviewed
+110,6012,7662,7662.0,83,reviewed
+112,10336,5138,5138.0,258,reviewed
+113,8890,4306,4306.0,211,reviewed
+115,758,520,480.0,,pending total mismatch
+120,168,168,168.0,17,reviewed
+121,4102,2433,2433.0,107,reviewed
+125,20,20,20.0,3,reviewed
+126,164,164,164.0,7,reviewed
+127,22281,16543,16620.0,,pending total mismatch
+130,38,38,38.0,8,reviewed
+132,823,489,489.0,27,reviewed
+134,304,315,315.0,16,reviewed
+137,894,322,322.0,30,reviewed
+142,1787,1649,1649.0,,pending dose before diagnosis
