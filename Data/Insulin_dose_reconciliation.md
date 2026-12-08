@@ -6,11 +6,12 @@ Each CSV row includes the previous and returned cumulative units, the total reco
 
 In Diabetics.xlsx, Documented_Post_Dx_Insulin_Days counts distinct calendar dates with documented insulin exposure after diagnosis (including diagnosis day) and within follow-up. Concurrent insulins count once per day. A prescribed daily course contributes its documented dates; outpatient adherence has not been independently verified. Average_Daily_Ins_Dose for reviewed users equals Cumulative_Ins_Dose divided by this count. Verified nonusers have zero units and zero treatment days, with zero dose assigned separately for the comparison.
 
-- **reviewed** — 23 returned records passed the dose and timing checks.
-- **pending** with a reason — seven returned records require adjudication. Their analysis dose fields are missing. Row 101 contains an invalid date; rows 115 and 127 have different totals; rows 86, 91 and 142 have entries outside follow-up; row 92 has a scan subtotal above the returned total.
+- **reviewed** — all 30 returned records passed the cumulative-dose arithmetic and exposure-window checks after the December 7 follow-up.
 - **pending denominator** — 34 documented users outside the returned file retain their previous cumulative value. Their daily dose is missing pending review under the common treatment-day definition.
 - **unavailable** — 56 post-diagnosis users have no documented dose. **nonuse** identifies 22 verified nonusers.
 
-For original rows 101 and 110, revised death dates imply 19.1 and 2.7 survival months, respectively, using days from diagnosis divided by 30 and rounded to one decimal. The superseded public Death_Date cells are blank; the study team retains the revised exact dates.
+For original rows 91, 101 and 110, revised death dates imply 8.7, 19.1 and 2.7 survival months, respectively, using days from diagnosis divided by 30 and rounded to one decimal. The superseded public Death_Date cells are blank; the study team retains the revised exact dates.
+
+For original row 92, the second scan interval now contains 48 units over 54 days (0.89 units/day). The four intervals total 1,338 units versus 1,384 overall. The corresponding imaging workbook entries are Sheet1!F98:H98.
 
 Figure 6 is deferred while documented users have pending review. The existing published figures are historical. Using treatment days addresses the original denominator problem. An exposure measured across follow-up still requires attention to timing and selection in a survival analysis.
