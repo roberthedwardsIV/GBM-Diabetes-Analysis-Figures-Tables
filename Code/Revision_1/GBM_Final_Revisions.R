@@ -335,23 +335,34 @@ tbl_merge(
 fig1_patients <- all_patients %>%
   dplyr::mutate(diabetes = factor(diabetes, levels = c("Non-Diabetic", "Diabetic"), labels = c("Non-Diabetics", "Diabetics")))
 
-figure_oneA <- ggplot(fig1_patients, aes(x=diabetes, y=Age_At_Diagnosis, fill=diabetes)) +
-  geom_jitter(position = position_jitter(width = 0.15, height = 0, seed = 2026),
-              alpha=0.2, size=0.8) +
-  geom_violin(trim=FALSE, alpha=0.3, color="black") + 
-  labs(title="", x=" ", y="Age (years)", fill="Group") +
-  theme_minimal(base_size = 7) +
+fig1_colors <- c("#23628C", "#B24B27")
+fig1_groups <- c("Without diabetes", "With diabetes")
+fig1_theme <- theme_minimal(base_size = 9, base_family = "Arial") +
   theme(
-    legend.position = "top",
-    legend.title = element_text(size = 7, face = "bold", color = "black"),
-    legend.key.height = unit(0.2, "cm"),
-    legend.text = element_text(size = 5, color = "black"),
-    axis.text = element_text(size = 7, face = "plain", color = "black"),
-    axis.label = element_text(size = 7, face = "plain", color = "black"),
-    text = element_text(color = "black"),
-    axis.line = element_line(color = "black"),
-    axis.ticks = element_line(color = "black")
+    text = element_text(color = "#192B39"),
+    plot.title = element_text(size = 10, face = "bold", margin = margin(b = 9)),
+    plot.title.position = "plot",
+    axis.text = element_text(size = 8, colour = "#263B49"),
+    axis.title = element_text(size = 8.5),
+    panel.grid = element_blank(),
+    panel.grid.major.y = element_line(colour = "#DCE3E7", linewidth = 0.25),
+    axis.line.x = element_line(colour = "#61717A", linewidth = 0.3),
+    axis.ticks.length = unit(2, "pt"),
+    legend.position = "none",
+    plot.margin = margin(6, 9, 6, 9)
   )
+
+figure_oneA <- ggplot(fig1_patients, aes(diabetes, Age_At_Diagnosis, colour = diabetes)) +
+  geom_violin(aes(fill = diabetes), trim = FALSE, width = 0.76, alpha = 0.12, linewidth = 0.45) +
+  geom_jitter(position = position_jitter(width = 0.15, height = 0, seed = 2026),
+              alpha = 0.35, size = 0.7, shape = 16) +
+  scale_colour_manual(values = fig1_colors) +
+  scale_fill_manual(values = fig1_colors) +
+  scale_x_discrete(labels = sprintf("%s\n(n = %d)", fig1_groups, table(fig1_patients$diabetes))) +
+  scale_y_continuous(breaks = seq(0, 100, 20), expand = c(0, 0)) +
+  coord_cartesian(ylim = c(-2, 102)) +
+  labs(title = "A    Age at diagnosis", x = NULL, y = "Age (years)") +
+  fig1_theme
 
 summary_within <- fig1_patients %>%
   count(diabetes, `Age (yrs.)`) %>%
@@ -359,43 +370,21 @@ summary_within <- fig1_patients %>%
   mutate(percent_within = n / sum(n) * 100) %>%
   ungroup()
 
-label_data <- summary_within %>%
-  mutate(`Age (yrs.)` = fct_rev(`Age (yrs.)`)) %>%
-  arrange(diabetes, `Age (yrs.)`) %>%
-  group_by(diabetes) %>%
-  mutate(csum = cumsum(percent_within)) %>%
-  mutate(label_y_position = csum - (percent_within / 2)) %>%
-  ungroup() %>%
-  mutate(`Age (yrs.)` = fct_rev(`Age (yrs.)`))
-
-figure_oneB <- ggplot(summary_within, aes(x = diabetes, y = percent_within, fill = `Age (yrs.)`)) +
-  geom_col(position = "stack", width = 0.5) +
-  scale_fill_brewer(palette = "Set1") +
-  guides(fill = guide_legend(nrow = 2, byrow = TRUE)) +
-  geom_text(data = label_data, aes(y = label_y_position, label = paste0(round(percent_within, 0), "%")),
-            hjust = 0,    
-            nudge_x = 0.4, 
-            size = 2,
-            colour = "black") +
-  scale_x_discrete(expand = expansion(add = 0.6)) +
-  scale_y_continuous(labels = function(x) paste0(x, "%"),
-                     limits = c(0, 110),
-                     expand = c(0, 0)) +
-  labs(title = "",
-       x = " ",
-       y = "Percentage within Group",
-       fill = "Age Class") +
-  theme_minimal(base_size = 7) +
-  theme(
-    legend.position = "top",
-    legend.title = element_text(size = 7, face = "bold", color = "black"),
-    legend.key.height = unit(0.2, "cm"),
-    legend.text = element_text(size = 5, color = "black"),
-    axis.text = element_text(size = 7, face = "plain", color = "black"),
-    axis.label = element_text(size = 7, face = "plain", color = "black"),
-    axis.line = element_line(color = "black"),
-    axis.ticks = element_line(color = "black")
-  )
+# Paired bars keep both cohorts on a common baseline within each age band.
+fig1_dodge <- position_dodge(width = 0.78)
+figure_oneB <- ggplot(summary_within, aes(`Age (yrs.)`, percent_within, fill = diabetes)) +
+  geom_col(position = fig1_dodge, width = 0.68) +
+  geom_text(aes(label = sprintf("%.1f", percent_within)), position = fig1_dodge,
+            vjust = -0.5, size = 2.75, family = "Arial") +
+  scale_fill_manual(values = fig1_colors, labels = fig1_groups) +
+  scale_x_discrete(labels = c("<40", "40–60", "61–80", ">80")) +
+  scale_y_continuous(breaks = seq(0, 60, 20), expand = expansion(mult = c(0, 0.25))) +
+  labs(title = "B    Age distribution by group", x = "Age at diagnosis (years)",
+       y = "Patients within group (%)", fill = NULL) +
+  fig1_theme +
+  theme(legend.position = "inside", legend.position.inside = c(0.5, 0.965),
+        legend.direction = "horizontal", legend.text = element_text(size = 7.5),
+        legend.key.size = unit(9, "pt"), legend.margin = margin(0, 0, 0, 0))
 
 # Diabetes censoring conflicts are pending chart review. The registry survival
 # months are retained for the other records, including the corrected deaths.
@@ -430,69 +419,69 @@ fit_age_survival <- function(data, group) {
 fig1_age <- rbind(fit_age_survival(non_diabetic, "Without diabetes"),
                  fit_age_survival(diabetic, "With diabetes"))
 write.csv(fig1_age, "figure1_age_associations.csv", row.names = FALSE)
-age_hr_limits <- range(1, fig1_age$lower, fig1_age$upper)
+# Panels C and D share one log axis. The table and the estimates use the same rows.
+fig1_forest <- fig1_age %>%
+  mutate(y = c(5, 4, 2, 1), group = factor(group, levels = fig1_groups),
+         estimate = sprintf("%.2f (%.2f–%.2f)", HR, lower, upper))
+fig1_sections <- data.frame(y = c(6, 3), label = paste(c("C   ", "D   "), fig1_groups))
+fig1_rows <- ggplot(fig1_forest, aes(y = y)) +
+  geom_hline(yintercept = c(6.5, 3.5, 0.5), colour = "#BECBD2", linewidth = 0.3) +
+  scale_y_continuous(limits = c(0.5, 7.5), expand = c(0, 0)) +
+  theme_void(base_family = "Arial", base_size = 9)
 
-plot_age_survival <- function(result) {
-  labels <- sprintf("%s\n%d patients, %d deaths", result$follow_up, result$patients, result$deaths)
-  result$label <- factor(labels, levels = rev(labels))
-  ggplot(result, aes(x = HR, y = label)) +
-    geom_vline(xintercept = 1, linetype = "dashed", color = "grey55") +
-    geom_segment(aes(x = lower, xend = upper, yend = label), linewidth = 0.7) +
-    geom_point(size = 2.5) +
-    scale_x_log10(limits = age_hr_limits, expand = expansion(mult = 0.10)) +
-    scale_y_discrete(expand = expansion(add = 0.7)) +
-    labs(
-      title = result$group[1],
-      x = "Hazard ratio per 10 years of age", y = NULL
-    ) +
-    theme_minimal(base_size = 9) +
-    theme(panel.grid.major.y = element_blank())
-}
+fig1_counts <- fig1_rows +
+  geom_text(data = fig1_sections, aes(x = 0, label = label), hjust = 0,
+            fontface = "bold", size = 3.45, family = "Arial", colour = "#192B39") +
+  annotate("text", x = c(0, 0.65, 0.9), y = 7, hjust = c(0, 0.5, 0.5),
+           label = c("Follow-up", "At risk", "Deaths"), fontface = "bold",
+           size = 2.9, family = "Arial") +
+  geom_text(aes(x = 0.08, label = follow_up), hjust = 0, size = 2.9, family = "Arial") +
+  geom_text(aes(x = 0.65, label = patients), size = 2.9, family = "Arial") +
+  geom_text(aes(x = 0.9, label = deaths), size = 2.9, family = "Arial") +
+  scale_x_continuous(limits = c(0, 1), expand = c(0, 0))
 
-figure_oneC <- plot_age_survival(subset(fig1_age, group == "Without diabetes"))
-figure_oneD <- plot_age_survival(subset(fig1_age, group == "With diabetes"))
+fig1_hr <- fig1_rows +
+  annotate("text", x = sqrt(0.6 * 2.2), y = 7, label = "Hazard ratio for death",
+           fontface = "bold", size = 2.9, family = "Arial") +
+  annotate("segment", x = 1, xend = 1, y = 0.5, yend = 6.5,
+           colour = "#626F78", linetype = "dashed", linewidth = 0.35) +
+  geom_errorbar(aes(xmin = lower, xmax = upper, colour = group), orientation = "y",
+                width = 0.2, linewidth = 0.5) +
+  geom_point(aes(x = HR, colour = group), size = 2.6, shape = 15) +
+  scale_colour_manual(values = fig1_colors, guide = "none") +
+  scale_x_log10(limits = range(0.6, 2.2, fig1_forest$lower, fig1_forest$upper),
+                breaks = c(0.6, 0.8, 1, 1.5, 2)) +
+  labs(x = "Per 10-year increase in age") +
+  theme(axis.text.x = element_text(size = 8, margin = margin(t = 3)),
+        axis.title.x = element_text(size = 8.5, margin = margin(t = 4)),
+        axis.ticks.x = element_line(linewidth = 0.25), axis.ticks.length.x = unit(2, "pt"))
 
-layout <- "AB\nCD"
+fig1_estimates <- fig1_rows +
+  annotate("text", x = 0.5, y = 7, label = "HR (95% CI)",
+           fontface = "bold", size = 2.9, family = "Arial") +
+  geom_text(aes(x = 0.5, label = estimate), size = 2.9, family = "Arial") +
+  scale_x_continuous(limits = c(0, 1))
 
-figure_legend <- paste0(
-  "**Figure 1.** Age at diagnosis in the historical glioblastoma registry. ",
-  "Age distributions **(A)** and age categories **(B)** by diabetes status. ",
-  "Unadjusted Cox hazard ratios per 10 years of age and 95% confidence intervals ",
-  "in the first 12 months and later follow-up for patients without diabetes **(C)** ",
-  "and with diabetes **(D)**. ",
-  sprintf("Panel D excludes %d patients with conflicting survival endpoints.",
-          sum(diabetic$Status %in% 0 & !is.na(diabetic$Death_Date)))
+fig1_bottom <- (fig1_counts + fig1_hr + fig1_estimates) +
+  plot_layout(widths = c(0.41, 0.35, 0.24)) +
+  plot_annotation(theme = theme(plot.margin = margin(5, 9, 5, 9)))
+figure_legend <- sprintf(
+  paste0("Hazard ratios (HRs) and 95%% confidence intervals (CIs) are from unadjusted Cox models.\n",
+         "Counts at risk refer to the start of each interval. Panel D excludes %d patients with conflicting survival records."),
+  fig1_age$conflicting_endpoints[fig1_age$group == "With diabetes"][1]
 )
+combined <- ((figure_oneA + figure_oneB) / wrap_elements(full = fig1_bottom)) +
+  plot_layout(heights = c(1, 1)) +
+  plot_annotation(caption = figure_legend, theme = theme(
+    plot.caption = element_text(family = "Arial", size = 8, hjust = 0, colour = "#334853",
+                                lineheight = 1.15, margin = margin(6, 0, 6, 0)),
+    plot.margin = margin(4, 5, 4, 5)
+  ))
 
-combined <- (figure_oneA + figure_oneB + figure_oneC + figure_oneD) +
-  plot_layout(design = layout, guides = 'keep') +
-  plot_annotation(
-    tag_levels = 'A',
-    title = 'Figure 1',
-    caption = figure_legend) &
-  theme(
-    plot.tag = element_text(size = 10, face = 'bold', color = "black"),
-    plot.title = element_text(size = 11, face = "bold", color = "black"),
-    plot.caption = element_textbox_simple(
-      size = 10,
-      lineheight = 1.2,
-      padding = margin(t = 5, r = 5, b = 5, l = 5),
-      margin = margin(t = 10, r = 0, b = 0, l = 0)
-    ),      
-    plot.margin = margin(0, 5, 0, 5)
-  )
-
-print(combined)
-
-ggsave(
-  filename = "Figure 1.png",
-  plot = combined,
-  device = "png",
-  width = 7,
-  height = 7,
-  units = "in",
-  dpi = 300
-)
+if (interactive()) print(combined)
+ggsave("Figure 1.png", combined, width = 180, height = 154, units = "mm", dpi = 600, bg = "white")
+ggsave("Figure 1.pdf", combined, width = 180, height = 154, units = "mm", device = cairo_pdf,
+       bg = "white")
 
 # Figure 2: Univariate survival analysis of prognostic factors -----------------------------------------------------------
 fig2_km_helper <- function(fit, data_used, title_label, labs, tag_label, p_coord = c(48, 0.5), palette_name = "npg") {
