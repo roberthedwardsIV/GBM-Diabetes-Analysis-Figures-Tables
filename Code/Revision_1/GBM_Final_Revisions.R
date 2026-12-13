@@ -331,38 +331,26 @@ tbl_merge(
 
 
 
-# Figure 1: Age at diagnosis and observed follow-up ----------------
+# Figure 1: Population age analysis/correlations --------------------------------
 fig1_patients <- all_patients %>%
   dplyr::mutate(diabetes = factor(diabetes, levels = c("Non-Diabetic", "Diabetic"), labels = c("Non-Diabetics", "Diabetics")))
 
-fig1_colors <- c("#23628C", "#B24B27")
-fig1_groups <- c("Without diabetes", "With diabetes")
-fig1_theme <- theme_minimal(base_size = 9, base_family = "Arial") +
+figure_oneA <- ggplot(fig1_patients, aes(x=diabetes, y=Age_At_Diagnosis, fill=diabetes)) +
+  geom_jitter(width=0.15, alpha=0.2, size=0.8) +          
+  geom_violin(trim=FALSE, alpha=0.3, color="black") + 
+  labs(title="", x=" ", y="Age (years)", fill="Group") +
+  theme_minimal(base_size = 7) +
   theme(
-    text = element_text(color = "#192B39"),
-    plot.title = element_text(size = 10, face = "bold", margin = margin(b = 9)),
-    plot.title.position = "plot",
-    axis.text = element_text(size = 8, colour = "#263B49"),
-    axis.title = element_text(size = 8.5),
-    panel.grid = element_blank(),
-    panel.grid.major.y = element_line(colour = "#DCE3E7", linewidth = 0.25),
-    axis.line.x = element_line(colour = "#61717A", linewidth = 0.3),
-    axis.ticks.length = unit(2, "pt"),
-    legend.position = "none",
-    plot.margin = margin(6, 9, 6, 9)
+    legend.position = "top",
+    legend.title = element_text(size = 7, face = "bold", color = "black"),
+    legend.key.height = unit(0.2, "cm"),
+    legend.text = element_text(size = 5, color = "black"),
+    axis.text = element_text(size = 7, face = "plain", color = "black"),
+    axis.label = element_text(size = 7, face = "plain", color = "black"),
+    text = element_text(color = "black"),
+    axis.line = element_line(color = "black"),
+    axis.ticks = element_line(color = "black")
   )
-
-figure_oneA <- ggplot(fig1_patients, aes(diabetes, Age_At_Diagnosis, colour = diabetes)) +
-  geom_violin(aes(fill = diabetes), trim = FALSE, width = 0.76, alpha = 0.12, linewidth = 0.45) +
-  geom_jitter(position = position_jitter(width = 0.15, height = 0, seed = 2026),
-              alpha = 0.35, size = 0.7, shape = 16) +
-  scale_colour_manual(values = fig1_colors) +
-  scale_fill_manual(values = fig1_colors) +
-  scale_x_discrete(labels = sprintf("%s\n(n = %d)", fig1_groups, table(fig1_patients$diabetes))) +
-  scale_y_continuous(breaks = seq(0, 100, 20), expand = c(0, 0)) +
-  coord_cartesian(ylim = c(-2, 102)) +
-  labs(title = "A    Age at diagnosis", x = NULL, y = "Age (years)") +
-  fig1_theme
 
 summary_within <- fig1_patients %>%
   count(diabetes, `Age (yrs.)`) %>%
@@ -370,55 +358,185 @@ summary_within <- fig1_patients %>%
   mutate(percent_within = n / sum(n) * 100) %>%
   ungroup()
 
-figure_oneB <- ggplot(summary_within, aes(as.numeric(diabetes), percent_within, fill = `Age (yrs.)`)) +
-  geom_col(width = 0.52) +
-  geom_text(aes(x = as.numeric(diabetes) + 0.30, label = sprintf("%.1f%%", percent_within)),
-            position = position_stack(vjust = 0.5), hjust = 0, size = 2.65, family = "Arial") +
-  scale_fill_manual(values = c("#ECD997", "#79BEB4", "#397EA2", "#263F62"),
-                    labels = c("<40", "40–60", "61–80", ">80")) +
-  scale_x_continuous(breaks = 1:2, labels = fig1_groups, limits = c(0.5, 2.65), expand = c(0, 0)) +
-  scale_y_continuous(breaks = seq(0, 100, 25), expand = expansion(mult = c(0, 0.18))) +
-  labs(title = "B    Age distribution by group", x = NULL, y = "Patients within group (%)",
-       fill = "Age (years)") +
-  fig1_theme +
-  theme(legend.position = "inside", legend.position.inside = c(0.5, 0.96),
-        legend.direction = "horizontal", legend.text = element_text(size = 7.5),
-        legend.title = element_text(size = 7.5), legend.key.size = unit(9, "pt"),
-        legend.margin = margin(0, 0, 0, 0))
+label_data <- summary_within %>%
+  mutate(`Age (yrs.)` = fct_rev(`Age (yrs.)`)) %>%
+  arrange(diabetes, `Age (yrs.)`) %>%
+  group_by(diabetes) %>%
+  mutate(csum = cumsum(percent_within)) %>%
+  mutate(label_y_position = csum - (percent_within / 2)) %>%
+  ungroup() %>%
+  mutate(`Age (yrs.)` = fct_rev(`Age (yrs.)`))
 
-# Keep unresolved endpoints in the age distributions only.
-fig1_pending <- diabetic$Status %in% 0 & !is.na(diabetic$Death_Date)
-fig1_scatter <- function(data, title, colour) {
-  data <- data %>% filter(!is.na(Age_At_Diagnosis), Status %in% 0:1, Survival_months > 0)
-  ggplot(data, aes(Age_At_Diagnosis, Survival_months)) +
-    geom_point(data = filter(data, Status == 1), colour = colour, size = 1.2, alpha = 0.65) +
-    geom_point(data = filter(data, Status == 0), colour = "#192B39", shape = 2,
-               size = 1.6, stroke = 0.45) +
-    scale_x_continuous(breaks = seq(0, 100, 25), limits = c(0, 100)) +
-    scale_y_continuous(limits = c(0, NA), expand = expansion(mult = c(0.025, 0.05))) +
-    labs(title = sprintf("%s (n = %d)", title, nrow(data)),
-         x = "Age at diagnosis (years)", y = "Observed follow-up (months)") +
-    fig1_theme
-}
+figure_oneB <- ggplot(summary_within, aes(x = diabetes, y = percent_within, fill = `Age (yrs.)`)) +
+  geom_col(position = "stack", width = 0.5) +
+  scale_fill_brewer(palette = "Set1") +
+  geom_text(data = label_data, aes(y = label_y_position, label = paste0(round(percent_within, 0), "%")),
+            hjust = 0,    
+            nudge_x = 0.4, 
+            size = 2,
+            colour = "black") +
+  scale_x_discrete(expand = expansion(add = 0.6)) +
+  scale_y_continuous(labels = function(x) paste0(x, "%"),
+                     limits = c(0, 110),
+                     expand = c(0, 0)) +
+  labs(title = "",
+       x = " ",
+       y = "Percentage within Group",
+       fill = "Age Class") +
+  theme_minimal(base_size = 7) +
+  theme(
+    legend.position = "top",
+    legend.title = element_text(size = 7, face = "bold", color = "black"),
+    legend.key.height = unit(0.2, "cm"),
+    legend.text = element_text(size = 5, color = "black"),
+    axis.text = element_text(size = 7, face = "plain", color = "black"),
+    axis.label = element_text(size = 7, face = "plain", color = "black"),
+    axis.line = element_line(color = "black"),
+    axis.ticks = element_line(color = "black")
+  )
 
-figure_oneC <- fig1_scatter(non_diabetic, "C    Without diabetes", fig1_colors[1])
-figure_oneD <- fig1_scatter(diabetic[!fig1_pending, ], "D    With diabetes", fig1_colors[2])
-figure_legend <- sprintf(
-  paste0("Circles indicate deaths. Open triangles indicate censored follow-up. The vertical scales differ in C and D.\n",
-         "Panel D excludes %d patients with conflicting survival records pending chart review."),
-  sum(fig1_pending)
+nd_age <- non_diabetic$Age_At_Diagnosis
+nd_survival <- non_diabetic$Survival_months
+
+test <- cor.test(nd_age, nd_survival, method = "pearson", use = "pairwise.complete.obs")
+correlation_r <- sprintf(" %.4f", test$estimate)
+correlation_p <- sprintf("p = %.4f", test$p.value) 
+if (test$p.value < 0.0001) {correlation_p <- "p < 0.0001"}
+correlation_label <- paste("PCC =", correlation_r, "     ", correlation_p)
+linear_model <- lm(nd_survival ~ nd_age, data = non_diabetic)
+intercept <- round(coef(linear_model)[1], 2)
+slope <- round(coef(linear_model)[2], 2)
+equation <- paste("y =", slope, "x +", intercept)
+r_squared <- round(summary(linear_model)$r.squared, 4)
+r_squared_label <- paste("R^2 =", r_squared)
+label_text <- paste(equation, "\n", "R^2 =", r_squared, "\n", correlation_label)
+
+label_df <- data.frame(
+  nd_age = max(nd_age, na.rm = TRUE),
+  nd_survival = max(nd_survival, na.rm = TRUE),
+  label = label_text
 )
-combined <- (figure_oneA + figure_oneB) / (figure_oneC + figure_oneD) +
-  plot_annotation(caption = figure_legend, theme = theme(
-    plot.caption = element_text(family = "Arial", size = 8, hjust = 0, colour = "#334853",
-                                lineheight = 1.15, margin = margin(6, 0, 6, 0)),
-    plot.margin = margin(4, 5, 4, 5)
-  ))
 
-if (interactive()) print(combined)
-ggsave("Figure 1.png", combined, width = 180, height = 154, units = "mm", dpi = 600, bg = "white")
-ggsave("Figure 1.pdf", combined, width = 180, height = 154, units = "mm", device = cairo_pdf,
-       bg = "white")
+figure_oneC <- ggplot(non_diabetic, aes(x = nd_age, y = nd_survival)) +
+  geom_point() +
+  geom_smooth(method = "lm", se = FALSE, color = "blue") +
+  geom_label(
+    data = label_df,
+    aes(x = nd_age, y = nd_survival, label = label),
+    hjust = 1,
+    vjust = 1.2,
+    size = 2,
+    color = "black",                  
+    fill  = "white",                 
+    label.size = 1,
+    label.padding = unit(0.6, "lines")) +
+  labs(title = "",
+       x = "Age at Diagnosis (years)",
+       y = "Survival (months)") +
+  theme_minimal(base_size = 7) +
+  theme(
+    axis.text.x  = element_text(size = 7, color = "black"),  # x-axis tick labels
+    axis.text.y  = element_text(size = 7, color = "black"),  # y-axis tick labels
+    axis.title.x = element_text(size = 7, color = "black"),  # x-axis title
+    axis.title.y = element_text(size = 7, color = "black"),  # y-axis title
+    axis.line = element_line(color = "black"),
+    axis.ticks = element_line(color = "black")
+  )+
+  scale_x_continuous(
+    limits = c(0, 100),
+    breaks = seq(0, 100, 25)
+  )
+
+d_age <- diabetic$Age_At_Diagnosis
+d_survival <- diabetic$Survival_months
+
+test <- cor.test(d_age, d_survival, method = "pearson", use = "pairwise.complete.obs")
+correlation_r <- sprintf(" %.4f", test$estimate)
+correlation_p <- sprintf("p = %.4f", test$p.value)
+if (test$p.value < 0.0001) {correlation_p <- "p < 0.0001"}
+correlation_label <- paste("PCC =", correlation_r, "     ", correlation_p)
+linear_model <- lm(d_survival ~ d_age, data = diabetic)
+intercept <- round(coef(linear_model)[1], 2)
+slope <- round(coef(linear_model)[2], 2)
+equation <- paste("y =", slope, "x +", intercept)
+r_squared <- round(summary(linear_model)$r.squared, 4)
+r_squared_label <- paste("R^2 =", r_squared)
+label_text <- paste(equation, "\n", "R^2 =", r_squared, "\n", correlation_label)
+
+label_df <- data.frame(
+  d_age = max(d_age, na.rm = TRUE),
+  d_survival = max(d_survival, na.rm = TRUE),
+  label = label_text
+)
+
+figure_oneD <- ggplot(diabetic, aes(x = d_age, y = d_survival)) +
+  geom_point() +
+  geom_smooth(method = "lm", se = FALSE, color = "blue") +
+  geom_label(
+    data = label_df,
+    aes(x = d_age, y = d_survival, label = label),
+    hjust = 1,
+    vjust = 1.2,
+    size = 2,
+    color = "black",                 
+    fill  = "white",                
+    label.size = 1.0,
+    label.padding = unit(0.6, "lines")) +
+  labs(title = "",
+       x = "Age at Diagnosis (years)",
+       y = "Survival (months)") +
+  theme_minimal(base_size = 7) + 
+  theme(
+    axis.text.x  = element_text(size = 7, color = "black"),  # x-axis tick labels
+    axis.text.y  = element_text(size = 7, color = "black"),  # y-axis tick labels
+    axis.title.x = element_text(size = 7, color = "black"),  # x-axis title
+    axis.title.y = element_text(size = 7, color = "black"),  # y-axis title
+    axis.line = element_line(color = "black"),
+    axis.ticks = element_line(color = "black")
+  )+
+  scale_x_continuous(
+    limits = c(0, 100),
+    breaks = seq(0, 100, 25)
+  )
+
+layout <- "AB\nCD"
+
+figure_legend <- paste0(
+  "**Figure 1**: Age and survival in non-diabetic and diabetic patients with glioblastoma. ",
+  "Age distribution and median age between non-diabetics and \n",
+  "diabetics **(A)**. Categorical age distribution in non-diabetics according to age <40, 41-60, 61-80 and >80 years **(B)**. Pearson correlation between \n",
+  "age and survival in non-diabetics **(C)** and diabetics **(D)**."
+)
+
+combined <- (figure_oneA + figure_oneB + figure_oneC + figure_oneD) +
+  plot_layout(design = layout, guides = 'keep') +
+  plot_annotation(
+    tag_levels = 'A',
+    title = 'Figure 1',
+    caption = figure_legend) &
+  theme(
+    plot.tag = element_text(size = 10, face = 'bold', color = "black"),
+    plot.title = element_text(size = 11, face = "bold", color = "black"),
+    plot.caption = element_textbox_simple(
+      size = 10,
+      lineheight = 1.2,
+      padding = margin(t = 5, r = 5, b = 5, l = 5),
+      margin = margin(t = 10, r = 0, b = 0, l = 0)
+    ),      
+    plot.margin = margin(0, 5, 0, 5)
+  )
+
+print(combined)
+
+ggsave(
+  filename = "Figure 1.png",
+  plot = combined,
+  device = "png",
+  width = 7,
+  height = 7,
+  units = "in",
+  dpi = 300
+)
 
 # Figure 2: Univariate survival analysis of prognostic factors -----------------------------------------------------------
 fig2_km_helper <- function(fit, data_used, title_label, labs, tag_label, p_coord = c(48, 0.5), palette_name = "npg") {

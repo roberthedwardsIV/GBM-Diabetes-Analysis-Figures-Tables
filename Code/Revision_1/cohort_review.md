@@ -8,7 +8,7 @@ The registry comprises 867 patients with a historical glioblastoma diagnosis. Th
 | Without diabetes | 725 | 10 | 715 | 429 | 286 | 308 |
 | Total | 867 | 10 | 857 | 508 | 349 | 380 |
 
-Run from the repository root with the packages loaded by the revision script. To direct outputs to a separate directory, run there with `GBM_REPO_ROOT` set to the absolute repository path. The script writes `cohort_flow.csv`, `molecular_missingness.csv`, `Figure 1.png`, and `Figure 1.pdf` alongside its other outputs.
+Run from the repository root with the packages loaded by the revision script. To direct outputs to a separate directory, run there with `GBM_REPO_ROOT` set to the absolute repository path. The script writes `cohort_flow.csv`, `molecular_missingness.csv`, and `Figure 1.png` alongside its other outputs.
 
 ```sh
 Rscript --vanilla Code/Revision_1/GBM_Final_Revisions.R
@@ -18,9 +18,7 @@ Rscript --vanilla Code/Revision_1/GBM_Final_Revisions.R
 
 ## Figure 1
 
-Panels A and B show age at diagnosis for all 857 patients using violin plots and stacked percentages by age group. Panels C and D plot age at diagnosis against observed follow-up. Circles show time to death and open triangles show time to last follow-up for censored patients. The two panels use different vertical scales.
-
-Panel C includes 715 patients without diabetes (597 deaths and 118 censored observations). Panel D includes 139 patients with diabetes, all with recorded deaths. Three patients with conflicting censoring and death records contribute to panels A and B only. The scatterplots are descriptive. Pearson correlations and linear regression would treat censored follow-up as completed survival time, so the plots omit them.
+The repository includes the original Figure 1. Panels C and D use the original Pearson correlations and linear regression on recorded follow-up times. These methods treat censored follow-up as completed survival time.
 
 ## Insulin timing in confirmed IDH-wildtype cases
 
