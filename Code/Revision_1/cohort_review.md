@@ -8,7 +8,7 @@ The registry comprises 867 patients with a historical glioblastoma diagnosis. Th
 | Without diabetes | 725 | 10 | 715 | 429 | 286 | 308 |
 | Total | 867 | 10 | 857 | 508 | 349 | 380 |
 
-Run from the repository root with the packages loaded by the revision script. To direct outputs to a separate directory, run there with `GBM_REPO_ROOT` set to the absolute repository path. The script writes `cohort_flow.csv`, `molecular_missingness.csv`, `figure1_age_associations.csv`, and the revised `Figure 1.png` alongside its other outputs.
+Run from the repository root with the packages loaded by the revision script. To direct outputs to a separate directory, run there with `GBM_REPO_ROOT` set to the absolute repository path. The script writes `cohort_flow.csv`, `molecular_missingness.csv`, `Figure 1.png`, and `Figure 1.pdf` alongside its other outputs.
 
 ```sh
 Rscript --vanilla Code/Revision_1/GBM_Final_Revisions.R
@@ -18,16 +18,9 @@ Rscript --vanilla Code/Revision_1/GBM_Final_Revisions.R
 
 ## Figure 1
 
-Panels A and B describe age distributions. Panels C and D fit unadjusted Cox models for age per 10 years. Models use recorded survival months and event status. Panel C includes 715 patients and 118 censored observations. Panel D excludes three patients with conflicting censoring and death records, leaving 139 patients with deaths. Those three patients still contribute to panels A and B.
+Panels A and B show age at diagnosis for all 857 patients using violin plots and stacked percentages by age group. Panels C and D plot age at diagnosis against observed follow-up. Circles show time to death and open triangles show time to last follow-up for censored patients. The two panels use different vertical scales.
 
-The constant-effect proportional hazards tests gave p < 0.001 in both groups. Panels C and D show separate estimates for the first 12 months and later follow-up. The later analysis includes patients still followed beyond 12 months. Each estimate summarizes the association over its interval.
-
-| Patients | Follow-up | Patients at start of interval | Deaths | HR per 10 years (95% CI) |
-|---|---|---:|---:|---|
-| Without diabetes | First year | 715 | 343 | 1.78 (1.61–1.96) |
-| Without diabetes | Later | 314 | 254 | 1.22 (1.10–1.36) |
-| With diabetes | First year | 139 | 91 | 1.55 (1.24–1.94) |
-| With diabetes | Later | 48 | 48 | 0.90 (0.69–1.17) |
+Panel C includes 715 patients without diabetes (597 deaths and 118 censored observations). Panel D includes 139 patients with diabetes, all with recorded deaths. Three patients with conflicting censoring and death records contribute to panels A and B only. The scatterplots are descriptive. Pearson correlations and linear regression would treat censored follow-up as completed survival time, so the plots omit them.
 
 ## Insulin timing in confirmed IDH-wildtype cases
 
