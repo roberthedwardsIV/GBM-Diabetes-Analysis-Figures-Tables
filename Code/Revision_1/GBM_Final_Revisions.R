@@ -3,9 +3,8 @@
 # Last Edited: 4/27/2026
 
 
-# - 868 total patients
-# - 142 diabetic patients 
-# - 725 non-diabetic patients (715 w/ the 10 IDH patients removed)
+# Historical registry: 867 patients before excluding 10 known IDH-mutant cases.
+# The analytic registry includes patients with unknown IDH status.
 
 
 # package imports ---------------------------------------------------------------------
@@ -38,7 +37,8 @@ library(broom)
 
 
 # data import + formatting ------------------------------------------------------------
-df <- read_excel("Diabetics.xlsx")
+gbm_root <- Sys.getenv("GBM_REPO_ROOT", ".")
+df <- read_excel(file.path(gbm_root, "Data", "Diabetics.xlsx"))
 df$diabetes <- 1
 if (!all(c("Insulin_Dose_Review_Status", "Documented_Post_Dx_Insulin_Days") %in% names(df))) {
   df$Insulin_Dose_Review_Status <- "pending denominator"
@@ -66,7 +66,7 @@ df <- df %>%
     Baseline_KPS = as.numeric(na_if(as.character(Baseline_KPS), "N/A"))
   )
 
-tmp_df <- read_excel("Non-diabetics.xlsx")
+tmp_df <- read_excel(file.path(gbm_root, "Data", "Non-diabetics.xlsx"))
 tmp_df <- tmp_df %>% rename(diabetes = Diabetes, 
                             Baseline_KPS = `Baseline KPS`, 
                             IDH_Type = `IDH-Type`, 
@@ -83,8 +83,8 @@ all_patients <- all_patients %>%
     `Sex` = factor(`Sex`, levels=c(1,2), labels=c("Male","Female")),
     `Resection Status` = factor(`Resection_Status`, levels=c(0,1,2), labels=c("None", "STR","GTR")),
     `Treatment Status` = factor(`Treatment_Status`, levels=c(0,1,2,3,4), labels=c("None","RT Only", "Chemotherapy Only", "TMZ/RT Only", "TMZ/RT & 1+ Line")),
-    `MGMT Status` = factor(`MGMT_Status`, levels=c(0,1,2), labels=c("Unknown","Methylated", "Unmethylated")),
-    `IDH Type` = factor(`IDH_Type`, levels=c(0,1,2), labels=c("Unknown", "Wild-Type", "Mutant"))
+    `MGMT Status` = factor(coalesce(`MGMT_Status`, 0), levels=c(0,1,2), labels=c("Unknown","Methylated", "Unmethylated")),
+    `IDH Type` = factor(coalesce(`IDH_Type`, 0), levels=c(0,1,2), labels=c("Unknown", "Wild-Type", "Mutant"))
   )
 
 all_patients <- all_patients %>%
@@ -95,7 +95,7 @@ all_patients <- all_patients %>%
       `Age_At_Diagnosis` > 60 & `Age_At_Diagnosis` <= 80  ~ 2,
       `Age_At_Diagnosis` > 80 ~ 3
     ),
-    `Age (yrs.)` = factor(`Age (yrs.)`, levels = 0:3, labels = c("<40", "41-60", "61-80", ">80"))
+    `Age (yrs.)` = factor(`Age (yrs.)`, levels = 0:3, labels = c("<40", "40-60", "61-80", ">80"))
   )
 
 all_patients <- all_patients %>%
@@ -127,13 +127,41 @@ all_patients <- all_patients %>%
 all_patients <- all_patients %>%
   mutate(diabetes = if_else(diabetes == 1, "Diabetic", "Non-Diabetic"))
 
-#Update: removal of 10 IDH-Mutant patients from Non-Diabetic Population
-all_patients <- all_patients %>% filter(`IDH Type`!="Mutant")
+# Retain unknown IDH in the historical registry and report it separately.
+stopifnot(!anyNA(all_patients$`IDH Type`), !anyNA(all_patients$`MGMT Status`))
+cohort_flow <- all_patients %>%
+  group_by(diabetes) %>%
+  summarise(
+    imported = n(), excluded_idh_mutant = sum(`IDH Type` == "Mutant"),
+    retained = imported - excluded_idh_mutant,
+    confirmed_idh_wildtype = sum(`IDH Type` == "Wild-Type"),
+    unknown_idh = sum(`IDH Type` == "Unknown"),
+    unknown_mgmt_retained = sum(`IDH Type` != "Mutant" & `MGMT Status` == "Unknown"),
+    .groups = "drop"
+  )
+write.csv(cohort_flow, "cohort_flow.csv", row.names = FALSE)
+all_patients <- all_patients %>% filter(`IDH Type` != "Mutant")
 
 
 # patient population slicing -----------------------------------------------------------
 non_diabetic <- all_patients %>% filter(diabetes=="Non-Diabetic")
 diabetic <- all_patients %>% filter(diabetes=="Diabetic")
+
+# Only the diabetes workbook supplies diagnosis dates and insulin status.
+diagnosis_year <- as.integer(format(diabetic$GBM_Diagnosis_Date, "%Y"))
+molecular_missingness <- diabetic %>%
+  mutate(
+    diagnosis_era = coalesce(as.character(cut(diagnosis_year,
+      breaks = c(-Inf, 2009, 2019, Inf), labels = c("Before 2010", "2010-2019", "2020 onward"))),
+      "Unknown"),
+    post_diagnosis_insulin = case_when(
+      Post_Diagnosis_Insulin == 1 ~ "Yes", Post_Diagnosis_Insulin == 0 ~ "No", TRUE ~ "Unknown"
+    )
+  ) %>%
+  group_by(diagnosis_era, post_diagnosis_insulin) %>%
+  summarise(patients = n(), unknown_idh = sum(`IDH Type` == "Unknown"),
+            unknown_mgmt = sum(`MGMT Status` == "Unknown"), .groups = "drop")
+write.csv(molecular_missingness, "molecular_missingness.csv", row.names = FALSE)
 
 ins_diabetic <- diabetic %>% filter(Post_Diagnosis_Insulin==1)
 no_ins_diabetic <- diabetic %>% filter(Post_Diagnosis_Insulin==0)
@@ -143,11 +171,10 @@ NIDM <- no_ins_diabetic %>% filter(NIDM==1)
 neither <- no_ins_diabetic %>% filter(NIDM==0)
 both <- ins_diabetic %>% filter(NIDM==1)
 
+
+
 ins_dosing_available <- ins_diabetic %>% filter(Ins_Dosing_Info_Avail==1)
-tum_meas_available <- ins_dosing_available %>% filter(Eligible_for_scan_analysis==1) 
-
-
-
+tum_meas_available <- ins_dosing_available %>% filter(Eligible_for_scan_analysis==1)
 
 # Table 1: Demographics Summary --------------------------------------------------------------------------------
 table1 <-
@@ -304,12 +331,13 @@ tbl_merge(
 
 
 
-# Figure 1: Population age analysis/correlations --------------------------------
+# Figure 1: Age distribution and age associations with survival ----------------
 fig1_patients <- all_patients %>%
   dplyr::mutate(diabetes = factor(diabetes, levels = c("Non-Diabetic", "Diabetic"), labels = c("Non-Diabetics", "Diabetics")))
 
 figure_oneA <- ggplot(fig1_patients, aes(x=diabetes, y=Age_At_Diagnosis, fill=diabetes)) +
-  geom_jitter(width=0.15, alpha=0.2, size=0.8) +          
+  geom_jitter(position = position_jitter(width = 0.15, height = 0, seed = 2026),
+              alpha=0.2, size=0.8) +
   geom_violin(trim=FALSE, alpha=0.3, color="black") + 
   labs(title="", x=" ", y="Age (years)", fill="Group") +
   theme_minimal(base_size = 7) +
@@ -343,6 +371,7 @@ label_data <- summary_within %>%
 figure_oneB <- ggplot(summary_within, aes(x = diabetes, y = percent_within, fill = `Age (yrs.)`)) +
   geom_col(position = "stack", width = 0.5) +
   scale_fill_brewer(palette = "Set1") +
+  guides(fill = guide_legend(nrow = 2, byrow = TRUE)) +
   geom_text(data = label_data, aes(y = label_y_position, label = paste0(round(percent_within, 0), "%")),
             hjust = 0,    
             nudge_x = 0.4, 
@@ -368,117 +397,71 @@ figure_oneB <- ggplot(summary_within, aes(x = diabetes, y = percent_within, fill
     axis.ticks = element_line(color = "black")
   )
 
-nd_age <- non_diabetic$Age_At_Diagnosis
-nd_survival <- non_diabetic$Survival_months
+# Diabetes censoring conflicts are pending chart review. The registry survival
+# months are retained for the other records, including the corrected deaths.
+fit_age_survival <- function(data, group) {
+  pending <- data$Status %in% 0 & !is.na(data$Death_Date)
+  eligible <- !pending & complete.cases(data[c("Age_At_Diagnosis", "Status", "Survival_months")]) &
+    data$Status %in% 0:1 & data$Survival_months > 0
+  fit_data <- mutate(data[eligible, ], age_per_10_years = Age_At_Diagnosis / 10)
+  constant <- coxph(Surv(Survival_months, Status) ~ age_per_10_years, data = fit_data, x = TRUE)
+  ph_p <- cox.zph(constant)$table["age_per_10_years", "p"]
 
-test <- cor.test(nd_age, nd_survival, method = "pearson", use = "pairwise.complete.obs")
-correlation_r <- sprintf(" %.4f", test$estimate)
-correlation_p <- sprintf("p = %.4f", test$p.value) 
-if (test$p.value < 0.0001) {correlation_p <- "p < 0.0001"}
-correlation_label <- paste("PCC =", correlation_r, "     ", correlation_p)
-linear_model <- lm(nd_survival ~ nd_age, data = non_diabetic)
-intercept <- round(coef(linear_model)[1], 2)
-slope <- round(coef(linear_model)[2], 2)
-equation <- paste("y =", slope, "x +", intercept)
-r_squared <- round(summary(linear_model)$r.squared, 4)
-r_squared_label <- paste("R^2 =", r_squared)
-label_text <- paste(equation, "\n", "R^2 =", r_squared, "\n", correlation_label)
+  # Summarize the age association separately in the first year and later follow-up.
+  intervals <- survSplit(Surv(Survival_months, Status) ~ age_per_10_years,
+                         data = fit_data, cut = 12, episode = "period")
+  periods <- c("First 12 months", "After 12 months")
+  estimates <- lapply(seq_along(periods), function(i) {
+    period_data <- intervals[intervals$period == i, ]
+    fit <- coxph(Surv(tstart, Survival_months, Status) ~ age_per_10_years, data = period_data)
+    ci <- exp(confint(fit)[1, ])
+    data.frame(group = group, follow_up = periods[i], patients = fit$n, deaths = fit$nevent,
+               total_censored = constant$n - constant$nevent,
+               conflicting_endpoints = sum(pending),
+               other_exclusions = nrow(data) - sum(pending) - constant$n,
+               HR = exp(unname(coef(fit)[1])), lower = unname(ci[1]), upper = unname(ci[2]),
+               constant_effect_ph_p = ph_p)
+  })
+  results <- do.call(rbind, estimates)
+  stopifnot(results$patients[1] == constant$n, sum(results$deaths) == constant$nevent)
+  results
+}
 
-label_df <- data.frame(
-  nd_age = max(nd_age, na.rm = TRUE),
-  nd_survival = max(nd_survival, na.rm = TRUE),
-  label = label_text
-)
+fig1_age <- rbind(fit_age_survival(non_diabetic, "Without diabetes"),
+                 fit_age_survival(diabetic, "With diabetes"))
+write.csv(fig1_age, "figure1_age_associations.csv", row.names = FALSE)
+age_hr_limits <- range(1, fig1_age$lower, fig1_age$upper)
 
-figure_oneC <- ggplot(non_diabetic, aes(x = nd_age, y = nd_survival)) +
-  geom_point() +
-  geom_smooth(method = "lm", se = FALSE, color = "blue") +
-  geom_label(
-    data = label_df,
-    aes(x = nd_age, y = nd_survival, label = label),
-    hjust = 1,
-    vjust = 1.2,
-    size = 2,
-    color = "black",                  
-    fill  = "white",                 
-    label.size = 1,
-    label.padding = unit(0.6, "lines")) +
-  labs(title = "",
-       x = "Age at Diagnosis (years)",
-       y = "Survival (months)") +
-  theme_minimal(base_size = 7) +
-  theme(
-    axis.text.x  = element_text(size = 7, color = "black"),  # x-axis tick labels
-    axis.text.y  = element_text(size = 7, color = "black"),  # y-axis tick labels
-    axis.title.x = element_text(size = 7, color = "black"),  # x-axis title
-    axis.title.y = element_text(size = 7, color = "black"),  # y-axis title
-    axis.line = element_line(color = "black"),
-    axis.ticks = element_line(color = "black")
-  )+
-  scale_x_continuous(
-    limits = c(0, 100),
-    breaks = seq(0, 100, 25)
-  )
+plot_age_survival <- function(result) {
+  labels <- sprintf("%s\n%d patients, %d deaths", result$follow_up, result$patients, result$deaths)
+  result$label <- factor(labels, levels = rev(labels))
+  ggplot(result, aes(x = HR, y = label)) +
+    geom_vline(xintercept = 1, linetype = "dashed", color = "grey55") +
+    geom_segment(aes(x = lower, xend = upper, yend = label), linewidth = 0.7) +
+    geom_point(size = 2.5) +
+    scale_x_log10(limits = age_hr_limits, expand = expansion(mult = 0.10)) +
+    scale_y_discrete(expand = expansion(add = 0.7)) +
+    labs(
+      title = result$group[1],
+      x = "Hazard ratio per 10 years of age", y = NULL
+    ) +
+    theme_minimal(base_size = 9) +
+    theme(panel.grid.major.y = element_blank())
+}
 
-d_age <- diabetic$Age_At_Diagnosis
-d_survival <- diabetic$Survival_months
-
-test <- cor.test(d_age, d_survival, method = "pearson", use = "pairwise.complete.obs")
-correlation_r <- sprintf(" %.4f", test$estimate)
-correlation_p <- sprintf("p = %.4f", test$p.value)
-if (test$p.value < 0.0001) {correlation_p <- "p < 0.0001"}
-correlation_label <- paste("PCC =", correlation_r, "     ", correlation_p)
-linear_model <- lm(d_survival ~ d_age, data = diabetic)
-intercept <- round(coef(linear_model)[1], 2)
-slope <- round(coef(linear_model)[2], 2)
-equation <- paste("y =", slope, "x +", intercept)
-r_squared <- round(summary(linear_model)$r.squared, 4)
-r_squared_label <- paste("R^2 =", r_squared)
-label_text <- paste(equation, "\n", "R^2 =", r_squared, "\n", correlation_label)
-
-label_df <- data.frame(
-  d_age = max(d_age, na.rm = TRUE),
-  d_survival = max(d_survival, na.rm = TRUE),
-  label = label_text
-)
-
-figure_oneD <- ggplot(diabetic, aes(x = d_age, y = d_survival)) +
-  geom_point() +
-  geom_smooth(method = "lm", se = FALSE, color = "blue") +
-  geom_label(
-    data = label_df,
-    aes(x = d_age, y = d_survival, label = label),
-    hjust = 1,
-    vjust = 1.2,
-    size = 2,
-    color = "black",                 
-    fill  = "white",                
-    label.size = 1.0,
-    label.padding = unit(0.6, "lines")) +
-  labs(title = "",
-       x = "Age at Diagnosis (years)",
-       y = "Survival (months)") +
-  theme_minimal(base_size = 7) + 
-  theme(
-    axis.text.x  = element_text(size = 7, color = "black"),  # x-axis tick labels
-    axis.text.y  = element_text(size = 7, color = "black"),  # y-axis tick labels
-    axis.title.x = element_text(size = 7, color = "black"),  # x-axis title
-    axis.title.y = element_text(size = 7, color = "black"),  # y-axis title
-    axis.line = element_line(color = "black"),
-    axis.ticks = element_line(color = "black")
-  )+
-  scale_x_continuous(
-    limits = c(0, 100),
-    breaks = seq(0, 100, 25)
-  )
+figure_oneC <- plot_age_survival(subset(fig1_age, group == "Without diabetes"))
+figure_oneD <- plot_age_survival(subset(fig1_age, group == "With diabetes"))
 
 layout <- "AB\nCD"
 
 figure_legend <- paste0(
-  "**Figure 1**: Age and survival in non-diabetic and diabetic patients with glioblastoma. ",
-  "Age distribution and median age between non-diabetics and \n",
-  "diabetics **(A)**. Categorical age distribution in non-diabetics according to age <40, 41-60, 61-80 and >80 years **(B)**. Pearson correlation between \n",
-  "age and survival in non-diabetics **(C)** and diabetics **(D)**."
+  "**Figure 1.** Age at diagnosis in the historical glioblastoma registry. ",
+  "Age distributions **(A)** and age categories **(B)** by diabetes status. ",
+  "Unadjusted Cox hazard ratios per 10 years of age and 95% confidence intervals ",
+  "in the first 12 months and later follow-up for patients without diabetes **(C)** ",
+  "and with diabetes **(D)**. ",
+  sprintf("Panel D excludes %d patients with conflicting survival endpoints.",
+          sum(diabetic$Status %in% 0 & !is.na(diabetic$Death_Date)))
 )
 
 combined <- (figure_oneA + figure_oneB + figure_oneC + figure_oneD) +
@@ -569,7 +552,7 @@ pA$plot <- pA$plot +
 
 names(diabetic)[names(diabetic) == "Age (yrs.)"] <- "Age_Class"
 fit_B <- survfit(Surv(Survival_months, Status) ~ Age_Class, data = diabetic)
-pB <- fig2_km_helper(fit_B, diabetic, "Age (yrs.)", c("<40", "41-60", "61-80", ">80"), tag_label = "B")
+pB <- fig2_km_helper(fit_B, diabetic, "Age (yrs.)", c("<40", "40-60", "61-80", ">80"), tag_label = "B")
 
 fit_C <- survfit(Surv(Survival_months, Status) ~ Sex, data = diabetic)
 pC <- fig2_km_helper(fit_C, diabetic, "Sex", c("Male", "Female"), tag_label = "C")
@@ -1745,120 +1728,8 @@ ggsave(
 
 
 
-# Supplementary Figure 3: Tumor/FLAIR measurement analysis -----------------------------------------------------------------
-sfig3_data <- read_excel("~/Desktop/GBM/Updated Tumor Velocites.xlsx")
-sfig3_data <- subset(sfig3_data, sfig3_data$`Cumulative Insulin Dose Since Last Scan (units)` > 0)
-
-scan_long <- sfig3_data %>%
-  mutate(
-    Avg_Ins = as.numeric(`Avg Daily Ins Dose Since Last Scan (units/day)`),
-    Cumulative_Ins_Dose = as.numeric(`Cumulative Insulin Dose Since Last Scan (units)`),
-    Tum_Meas = as.numeric(`Tumor Measurement (mm^2)`),
-    Fla_Meas = as.numeric(`FLAIR Measurement (mm^2)`),
-    Tum_Vel = as.numeric(`Tumor Velocity Since Last Scan (mm^2/day)`),
-    Fla_Vel = as.numeric(`FLAIR Velocity Since Last Scan (mm^2/day)`)
-  )
-
-plot_scatter <- function(df, x_col, y_col, xlab, ylab, tag) {
-  df_plot <- df %>% filter(!is.na(.data[[x_col]]) & !is.na(.data[[y_col]]))
-  fit <- lm(df_plot[[y_col]] ~ df_plot[[x_col]])
-  r2 <- summary(fit)$r.squared
-  cor_test <- cor.test(df_plot[[x_col]], df_plot[[y_col]], method = "pearson", use = "pairwise.complete.obs")
-  pcc <- cor_test$estimate
-  pval <- cor_test$p.value
-  m <- coef(fit)[2]
-  b <- coef(fit)[1]
-  eq_str <- sprintf("y = %.2f x + %.2f", m, b)
-  r2_str <- ifelse(r2 < 0.0001, "R^2 < 0.0001", sprintf("R^2 = %.4f", r2))
-  pval_str <- ifelse(pval < 0.0001, "p < 0.0001", sprintf("p = %.4f", pval))
-  pcc_str <- sprintf("PCC = %.4f    %s", pcc, pval_str)
-  stat_text <- paste(eq_str, r2_str, pcc_str, sep = "\n")
-  plot_title <- paste(ylab, "vs.", gsub(" \\(.*", "", xlab)) 
-  ggplot(df_plot, aes(x = .data[[x_col]], y = .data[[y_col]])) +
-    geom_point(size = 2, color = "black") +
-    geom_smooth(method = "lm", se = FALSE, color = "blue", linewidth = 1) +
-    labs(tag = tag, x = xlab, y = ylab, title = plot_title) +
-    theme_bw() +
-    theme(
-      plot.title = element_text(face = "bold", hjust = 0.5, size = 12),
-      plot.tag = element_text(face = "bold", size = 16),
-      panel.grid.minor = element_blank()
-    ) +
-    annotate("label", x = Inf, y = Inf, label = stat_text, 
-             hjust = 1.0, vjust = 1.2, size = 3.5, 
-             fill = "white", color = "black", label.size = 1)
-}
-
-ps3a <- plot_scatter(scan_long, "Avg_Ins", "Tum_Meas", "Average Insulin (units/day)", "Tumor Measurement (mm^2)", "A")
-ps3b <- plot_scatter(scan_long, "Avg_Ins", "Fla_Meas", "Average Insulin (units/day)", "FLAIR Measurement (mm^2)", "B")
-ps3c <- plot_scatter(scan_long, "Cumulative_Ins_Dose", "Tum_Meas", "Cumulative Insulin (units)", "Tumor Measurement (mm^2)", "C")
-ps3d <- plot_scatter(scan_long, "Cumulative_Ins_Dose", "Fla_Meas", "Cumulative Insulin (units)", "FLAIR Measurement (mm^2)", "D")
-
-ps3e <- plot_scatter(scan_long, "Avg_Ins", "Tum_Vel", "Average Insulin (units/day)", "Tumor Velocity (mm^2/day)", "E")
-ps3f <- plot_scatter(scan_long, "Avg_Ins", "Fla_Vel", "Average Insulin (units/day)", "FLAIR Velocity (mm^2/day)", "F")
-ps3g <- plot_scatter(scan_long, "Cumulative_Ins_Dose", "Tum_Vel", "Cumulative Insulin (units)", "Tumor Velocity (mm^2/day)", "G")
-ps3h <- plot_scatter(scan_long, "Cumulative_Ins_Dose", "Fla_Vel", "Cumulative Insulin (units)", "FLAIR Velocity (mm^2/day)", "H")
-
-supp_figure3_legend <- paste0(
-  "**Supplementary Figure 3**: Glioblastoma tumor size and growth velocity versus daily ",
-  "and cumulative insulin dose. No difference was seen between average daily insulin ",
-  "dose and bi-dimensional tumor measurements from T1-weighted post-gadolinium MP ",
-  "RAGE **(A)** and FLAIR **(B)** images. No difference was also observed between ",
-  "cumulative insulin dose and bi-dimensional tumor measurements from T1-weighted ",
-  "post-gadolinium MP RAGE **(C)** and FLAIR **(D)** images. No difference was noted ",
-  "between average daily insulin dose and tumor growth velocity as measured using T1-",
-  "weighted post-gadolinium MP RAGE images **(E)**. There is a slight but downward ",
-  "sloping relationship between average daily insulin dose and tumor growth velocity as ",
-  "measured using FLAIR images **(F)**. No difference was seen between the cumulative ",
-  "insulin dose and tumor growth velocity as estimated using T1-weighted post-gadolinium ",
-  "MP RAGE **(G)** or FLAIR images **(H)**."
-)
-
-layout_sfig3 <- "
-AB
-CD
-EF
-GH
-"
-
-combined_sfig3 <- (ps3a + ps3b + ps3c + ps3d + ps3e + ps3f + ps3g + ps3h) +
-  plot_layout(design = layout_sfig3) +
-  plot_annotation(
-    title = 'Supplementary Figure 3',
-    caption = supp_figure3_legend,
-    theme = theme(
-      plot.title = element_text(size = 18, face = "bold", color = "black"),
-      plot.caption = element_textbox_simple(
-        size = 18,
-        lineheight = 1.2,
-        padding = margin(t = 10, r = 10, b = 10, l = 10),
-        margin = margin(t = 20, r = 0, b = 0, l = 0),
-        fill = "white"
-      )
-    )
-  )
-
-print(combined_sfig3)
-
-ggsave(
-  filename = "Supplementary Figure 3.png",
-  plot = combined_sfig3,
-  device = "png",
-  width = 12,
-  height = 16,
-  units = "in",
-  dpi = 300
-)
-
-
-
-
-
-
-
-
-
-
+# Supplementary Figure 3: Tumor/FLAIR measurement analysis -----------------------------
+message("Supplementary Figure 3 deferred pending MRI interval and eligibility review. See mri_audit.md.")
 
 
 # UNUSED FIGURES -------------------------------------------------------

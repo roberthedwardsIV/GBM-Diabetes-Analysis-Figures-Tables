@@ -6,6 +6,8 @@ Run from the repository root with R, readxl and survival. The script reads the r
 Rscript --vanilla Code/Revision_1/insulin_timing.R /path/to/review.csv > /path/to/results.csv
 ```
 
+Add `--idh-sensitivity` after the review path to report each model in the historical registry and the confirmed IDH-wildtype subset. The registry retains unknown IDH and excludes known mutants. For the sensitivity subset, only `IDH_Type = 1` is eligible. Both cohorts use the same survival scenarios and model definitions.
+
 ## Clinical inputs
 
 Use the following numeric CSV header. Leave unknown fields empty. Each row must identify one unique original Excel row in the PR #1 workbook. Never sort the source workbook independently of the row key.
