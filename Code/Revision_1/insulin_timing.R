@@ -5,7 +5,7 @@ library(readxl)
 read_cohort <- function(path, review_path) {
   header <- names(read_excel(path, n_max = 0))
   types <- rep("skip", length(header))
-  types[header %in% c("Age_At_Diagnosis", "Status",
+  types[header %in% c("Age_At_Diagnosis", "Status", "IDH_Type",
                       "Pre_Diagnosis_Insulin", "Post_Diagnosis_Insulin")] <- "numeric"
   types[header %in% c("Baseline_KPS", "Insulin_Dose_Review_Status")] <- "text"
   types[header %in% c("GBM_Diagnosis_Date", "Death_Date", "Lost_to_FU_Date",
@@ -19,7 +19,7 @@ read_cohort <- function(path, review_path) {
   }
   dx <- dates(x$GBM_Diagnosis_Date)
   d <- data.frame(
-    row = seq_len(nrow(x)) + 1L, age = x$Age_At_Diagnosis,
+    row = seq_len(nrow(x)) + 1L, age = x$Age_At_Diagnosis, idh = x$IDH_Type,
     kps = as.numeric(x$Baseline_KPS), year = as.integer(format(dx, "%Y")),
     prior = x$Pre_Diagnosis_Insulin, post = x$Post_Diagnosis_Insulin,
     start = as.numeric(dates(x$Post_Dx_Ins_Start_Date) - dx),
@@ -58,7 +58,8 @@ read_cohort <- function(path, review_path) {
   d$event[idx[endpoints]] <- review$event[endpoints]
   d$end[idx[endpoints]] <- review$endpoint_day[endpoints]
   d$pending[idx[endpoints]] <- FALSE
-  stopifnot(all(d$event %in% 0:1), all(d$post %in% 0:1),
+  stopifnot(all(is.na(d$idh) | d$idh %in% 0:2),
+            all(d$event %in% 0:1), all(d$post %in% 0:1),
             all(is.na(d$prior) | d$prior %in% 0:1),
             all(is.finite(d$end)), all(d$end > 0), all(d$end %% 1 == 0))
   d
@@ -112,13 +113,7 @@ analyse <- function(d, scenario) {
   data.frame(scenario, rbind(primary, proxy, timed, day14))
 }
 
-main <- function(args) {
-  if (length(args) != 1L) stop("Usage: Rscript Code/Revision_1/insulin_timing.R REVIEW.csv")
-  d <- read_cohort("Data/Diabetics.xlsx", args[1])
-  message("Pending endpoint rows: ", paste(d$row[d$pending], collapse = ", "))
-  message("Unknown prior exposure: ", paste(d$row[is.na(d$prior)], collapse = ", "))
-  conflicts <- subset(d, prior == 0 & post == 1 & (is.na(start) | start < 0 | start > end))
-  message("Inconsistent or missing initiation day: ", paste(conflicts$row, collapse = ", "))
+analyse_censoring_scenarios <- function(d) {
   results <- analyse(subset(d, !pending), if (any(d$pending)) "Unresolved excluded" else "Adjudicated")
   if (any(d$pending)) {
     # Keep these patients censored in both scenarios. Neither date is adjudicated.
@@ -126,6 +121,30 @@ main <- function(args) {
     d$end[d$pending] <- d$death[d$pending]
     stopifnot(all(d$end > 0))
     results <- rbind(results, last, analyse(d, "Death field as censor time"))
+  }
+  results
+}
+
+main <- function(args) {
+  if (length(args) < 1L || length(args) > 2L ||
+      (length(args) == 2L && args[2] != "--idh-sensitivity")) {
+    stop("Usage: Rscript Code/Revision_1/insulin_timing.R REVIEW.csv [--idh-sensitivity]")
+  }
+  d <- read_cohort("Data/Diabetics.xlsx", args[1])
+  d <- subset(d, !idh %in% 2)
+  message("Pending endpoint rows: ", paste(d$row[d$pending], collapse = ", "))
+  message("Unknown prior exposure: ", paste(d$row[is.na(d$prior)], collapse = ", "))
+  conflicts <- subset(d, prior == 0 & post == 1 & (is.na(start) | start < 0 | start > end))
+  message("Inconsistent or missing initiation day: ", paste(conflicts$row, collapse = ", "))
+  results <- analyse_censoring_scenarios(d)
+  if ("--idh-sensitivity" %in% args) {
+    wildtype <- subset(d, idh == 1)
+    message("Confirmed IDH-wildtype before model exclusions: ", nrow(wildtype),
+            " of ", nrow(d), " registry patients with diabetes.")
+    results <- rbind(
+      data.frame(cohort = "Historical registry", results),
+      data.frame(cohort = "Confirmed IDH-wildtype", analyse_censoring_scenarios(wildtype))
+    )
   }
   write.csv(results, stdout(), row.names = FALSE)
 }

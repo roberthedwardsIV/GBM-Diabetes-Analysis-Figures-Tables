@@ -3,9 +3,8 @@
 # Last Edited: 4/27/2026
 
 
-# - 868 total patients
-# - 142 diabetic patients 
-# - 725 non-diabetic patients (715 w/ the 10 IDH patients removed)
+# Historical registry: 867 patients before excluding 10 known IDH-mutant cases.
+# The analytic registry includes patients with unknown IDH status.
 
 
 # package imports ---------------------------------------------------------------------
@@ -38,7 +37,8 @@ library(broom)
 
 
 # data import + formatting ------------------------------------------------------------
-df <- read_excel("Diabetics.xlsx")
+gbm_root <- Sys.getenv("GBM_REPO_ROOT", ".")
+df <- read_excel(file.path(gbm_root, "Data", "Diabetics.xlsx"))
 df$diabetes <- 1
 if (!all(c("Insulin_Dose_Review_Status", "Documented_Post_Dx_Insulin_Days") %in% names(df))) {
   df$Insulin_Dose_Review_Status <- "pending denominator"
@@ -66,7 +66,7 @@ df <- df %>%
     Baseline_KPS = as.numeric(na_if(as.character(Baseline_KPS), "N/A"))
   )
 
-tmp_df <- read_excel("Non-diabetics.xlsx")
+tmp_df <- read_excel(file.path(gbm_root, "Data", "Non-diabetics.xlsx"))
 tmp_df <- tmp_df %>% rename(diabetes = Diabetes, 
                             Baseline_KPS = `Baseline KPS`, 
                             IDH_Type = `IDH-Type`, 
@@ -83,8 +83,8 @@ all_patients <- all_patients %>%
     `Sex` = factor(`Sex`, levels=c(1,2), labels=c("Male","Female")),
     `Resection Status` = factor(`Resection_Status`, levels=c(0,1,2), labels=c("None", "STR","GTR")),
     `Treatment Status` = factor(`Treatment_Status`, levels=c(0,1,2,3,4), labels=c("None","RT Only", "Chemotherapy Only", "TMZ/RT Only", "TMZ/RT & 1+ Line")),
-    `MGMT Status` = factor(`MGMT_Status`, levels=c(0,1,2), labels=c("Unknown","Methylated", "Unmethylated")),
-    `IDH Type` = factor(`IDH_Type`, levels=c(0,1,2), labels=c("Unknown", "Wild-Type", "Mutant"))
+    `MGMT Status` = factor(coalesce(`MGMT_Status`, 0), levels=c(0,1,2), labels=c("Unknown","Methylated", "Unmethylated")),
+    `IDH Type` = factor(coalesce(`IDH_Type`, 0), levels=c(0,1,2), labels=c("Unknown", "Wild-Type", "Mutant"))
   )
 
 all_patients <- all_patients %>%
@@ -95,7 +95,7 @@ all_patients <- all_patients %>%
       `Age_At_Diagnosis` > 60 & `Age_At_Diagnosis` <= 80  ~ 2,
       `Age_At_Diagnosis` > 80 ~ 3
     ),
-    `Age (yrs.)` = factor(`Age (yrs.)`, levels = 0:3, labels = c("<40", "41-60", "61-80", ">80"))
+    `Age (yrs.)` = factor(`Age (yrs.)`, levels = 0:3, labels = c("<40", "40-60", "61-80", ">80"))
   )
 
 all_patients <- all_patients %>%
@@ -127,13 +127,41 @@ all_patients <- all_patients %>%
 all_patients <- all_patients %>%
   mutate(diabetes = if_else(diabetes == 1, "Diabetic", "Non-Diabetic"))
 
-#Update: removal of 10 IDH-Mutant patients from Non-Diabetic Population
-all_patients <- all_patients %>% filter(`IDH Type`!="Mutant")
+# Retain unknown IDH in the historical registry and report it separately.
+stopifnot(!anyNA(all_patients$`IDH Type`), !anyNA(all_patients$`MGMT Status`))
+cohort_flow <- all_patients %>%
+  group_by(diabetes) %>%
+  summarise(
+    imported = n(), excluded_idh_mutant = sum(`IDH Type` == "Mutant"),
+    retained = imported - excluded_idh_mutant,
+    confirmed_idh_wildtype = sum(`IDH Type` == "Wild-Type"),
+    unknown_idh = sum(`IDH Type` == "Unknown"),
+    unknown_mgmt_retained = sum(`IDH Type` != "Mutant" & `MGMT Status` == "Unknown"),
+    .groups = "drop"
+  )
+write.csv(cohort_flow, "cohort_flow.csv", row.names = FALSE)
+all_patients <- all_patients %>% filter(`IDH Type` != "Mutant")
 
 
 # patient population slicing -----------------------------------------------------------
 non_diabetic <- all_patients %>% filter(diabetes=="Non-Diabetic")
 diabetic <- all_patients %>% filter(diabetes=="Diabetic")
+
+# Only the diabetes workbook supplies diagnosis dates and insulin status.
+diagnosis_year <- as.integer(format(diabetic$GBM_Diagnosis_Date, "%Y"))
+molecular_missingness <- diabetic %>%
+  mutate(
+    diagnosis_era = coalesce(as.character(cut(diagnosis_year,
+      breaks = c(-Inf, 2009, 2019, Inf), labels = c("Before 2010", "2010-2019", "2020 onward"))),
+      "Unknown"),
+    post_diagnosis_insulin = case_when(
+      Post_Diagnosis_Insulin == 1 ~ "Yes", Post_Diagnosis_Insulin == 0 ~ "No", TRUE ~ "Unknown"
+    )
+  ) %>%
+  group_by(diagnosis_era, post_diagnosis_insulin) %>%
+  summarise(patients = n(), unknown_idh = sum(`IDH Type` == "Unknown"),
+            unknown_mgmt = sum(`MGMT Status` == "Unknown"), .groups = "drop")
+write.csv(molecular_missingness, "molecular_missingness.csv", row.names = FALSE)
 
 ins_diabetic <- diabetic %>% filter(Post_Diagnosis_Insulin==1)
 no_ins_diabetic <- diabetic %>% filter(Post_Diagnosis_Insulin==0)
@@ -143,11 +171,10 @@ NIDM <- no_ins_diabetic %>% filter(NIDM==1)
 neither <- no_ins_diabetic %>% filter(NIDM==0)
 both <- ins_diabetic %>% filter(NIDM==1)
 
+
+
 ins_dosing_available <- ins_diabetic %>% filter(Ins_Dosing_Info_Avail==1)
-tum_meas_available <- ins_dosing_available %>% filter(Eligible_for_scan_analysis==1) 
-
-
-
+tum_meas_available <- ins_dosing_available %>% filter(Eligible_for_scan_analysis==1)
 
 # Table 1: Demographics Summary --------------------------------------------------------------------------------
 table1 <-
@@ -569,7 +596,7 @@ pA$plot <- pA$plot +
 
 names(diabetic)[names(diabetic) == "Age (yrs.)"] <- "Age_Class"
 fit_B <- survfit(Surv(Survival_months, Status) ~ Age_Class, data = diabetic)
-pB <- fig2_km_helper(fit_B, diabetic, "Age (yrs.)", c("<40", "41-60", "61-80", ">80"), tag_label = "B")
+pB <- fig2_km_helper(fit_B, diabetic, "Age (yrs.)", c("<40", "40-60", "61-80", ">80"), tag_label = "B")
 
 fit_C <- survfit(Surv(Survival_months, Status) ~ Sex, data = diabetic)
 pC <- fig2_km_helper(fit_C, diabetic, "Sex", c("Male", "Female"), tag_label = "C")
@@ -1745,120 +1772,8 @@ ggsave(
 
 
 
-# Supplementary Figure 3: Tumor/FLAIR measurement analysis -----------------------------------------------------------------
-sfig3_data <- read_excel("~/Desktop/GBM/Updated Tumor Velocites.xlsx")
-sfig3_data <- subset(sfig3_data, sfig3_data$`Cumulative Insulin Dose Since Last Scan (units)` > 0)
-
-scan_long <- sfig3_data %>%
-  mutate(
-    Avg_Ins = as.numeric(`Avg Daily Ins Dose Since Last Scan (units/day)`),
-    Cumulative_Ins_Dose = as.numeric(`Cumulative Insulin Dose Since Last Scan (units)`),
-    Tum_Meas = as.numeric(`Tumor Measurement (mm^2)`),
-    Fla_Meas = as.numeric(`FLAIR Measurement (mm^2)`),
-    Tum_Vel = as.numeric(`Tumor Velocity Since Last Scan (mm^2/day)`),
-    Fla_Vel = as.numeric(`FLAIR Velocity Since Last Scan (mm^2/day)`)
-  )
-
-plot_scatter <- function(df, x_col, y_col, xlab, ylab, tag) {
-  df_plot <- df %>% filter(!is.na(.data[[x_col]]) & !is.na(.data[[y_col]]))
-  fit <- lm(df_plot[[y_col]] ~ df_plot[[x_col]])
-  r2 <- summary(fit)$r.squared
-  cor_test <- cor.test(df_plot[[x_col]], df_plot[[y_col]], method = "pearson", use = "pairwise.complete.obs")
-  pcc <- cor_test$estimate
-  pval <- cor_test$p.value
-  m <- coef(fit)[2]
-  b <- coef(fit)[1]
-  eq_str <- sprintf("y = %.2f x + %.2f", m, b)
-  r2_str <- ifelse(r2 < 0.0001, "R^2 < 0.0001", sprintf("R^2 = %.4f", r2))
-  pval_str <- ifelse(pval < 0.0001, "p < 0.0001", sprintf("p = %.4f", pval))
-  pcc_str <- sprintf("PCC = %.4f    %s", pcc, pval_str)
-  stat_text <- paste(eq_str, r2_str, pcc_str, sep = "\n")
-  plot_title <- paste(ylab, "vs.", gsub(" \\(.*", "", xlab)) 
-  ggplot(df_plot, aes(x = .data[[x_col]], y = .data[[y_col]])) +
-    geom_point(size = 2, color = "black") +
-    geom_smooth(method = "lm", se = FALSE, color = "blue", linewidth = 1) +
-    labs(tag = tag, x = xlab, y = ylab, title = plot_title) +
-    theme_bw() +
-    theme(
-      plot.title = element_text(face = "bold", hjust = 0.5, size = 12),
-      plot.tag = element_text(face = "bold", size = 16),
-      panel.grid.minor = element_blank()
-    ) +
-    annotate("label", x = Inf, y = Inf, label = stat_text, 
-             hjust = 1.0, vjust = 1.2, size = 3.5, 
-             fill = "white", color = "black", label.size = 1)
-}
-
-ps3a <- plot_scatter(scan_long, "Avg_Ins", "Tum_Meas", "Average Insulin (units/day)", "Tumor Measurement (mm^2)", "A")
-ps3b <- plot_scatter(scan_long, "Avg_Ins", "Fla_Meas", "Average Insulin (units/day)", "FLAIR Measurement (mm^2)", "B")
-ps3c <- plot_scatter(scan_long, "Cumulative_Ins_Dose", "Tum_Meas", "Cumulative Insulin (units)", "Tumor Measurement (mm^2)", "C")
-ps3d <- plot_scatter(scan_long, "Cumulative_Ins_Dose", "Fla_Meas", "Cumulative Insulin (units)", "FLAIR Measurement (mm^2)", "D")
-
-ps3e <- plot_scatter(scan_long, "Avg_Ins", "Tum_Vel", "Average Insulin (units/day)", "Tumor Velocity (mm^2/day)", "E")
-ps3f <- plot_scatter(scan_long, "Avg_Ins", "Fla_Vel", "Average Insulin (units/day)", "FLAIR Velocity (mm^2/day)", "F")
-ps3g <- plot_scatter(scan_long, "Cumulative_Ins_Dose", "Tum_Vel", "Cumulative Insulin (units)", "Tumor Velocity (mm^2/day)", "G")
-ps3h <- plot_scatter(scan_long, "Cumulative_Ins_Dose", "Fla_Vel", "Cumulative Insulin (units)", "FLAIR Velocity (mm^2/day)", "H")
-
-supp_figure3_legend <- paste0(
-  "**Supplementary Figure 3**: Glioblastoma tumor size and growth velocity versus daily ",
-  "and cumulative insulin dose. No difference was seen between average daily insulin ",
-  "dose and bi-dimensional tumor measurements from T1-weighted post-gadolinium MP ",
-  "RAGE **(A)** and FLAIR **(B)** images. No difference was also observed between ",
-  "cumulative insulin dose and bi-dimensional tumor measurements from T1-weighted ",
-  "post-gadolinium MP RAGE **(C)** and FLAIR **(D)** images. No difference was noted ",
-  "between average daily insulin dose and tumor growth velocity as measured using T1-",
-  "weighted post-gadolinium MP RAGE images **(E)**. There is a slight but downward ",
-  "sloping relationship between average daily insulin dose and tumor growth velocity as ",
-  "measured using FLAIR images **(F)**. No difference was seen between the cumulative ",
-  "insulin dose and tumor growth velocity as estimated using T1-weighted post-gadolinium ",
-  "MP RAGE **(G)** or FLAIR images **(H)**."
-)
-
-layout_sfig3 <- "
-AB
-CD
-EF
-GH
-"
-
-combined_sfig3 <- (ps3a + ps3b + ps3c + ps3d + ps3e + ps3f + ps3g + ps3h) +
-  plot_layout(design = layout_sfig3) +
-  plot_annotation(
-    title = 'Supplementary Figure 3',
-    caption = supp_figure3_legend,
-    theme = theme(
-      plot.title = element_text(size = 18, face = "bold", color = "black"),
-      plot.caption = element_textbox_simple(
-        size = 18,
-        lineheight = 1.2,
-        padding = margin(t = 10, r = 10, b = 10, l = 10),
-        margin = margin(t = 20, r = 0, b = 0, l = 0),
-        fill = "white"
-      )
-    )
-  )
-
-print(combined_sfig3)
-
-ggsave(
-  filename = "Supplementary Figure 3.png",
-  plot = combined_sfig3,
-  device = "png",
-  width = 12,
-  height = 16,
-  units = "in",
-  dpi = 300
-)
-
-
-
-
-
-
-
-
-
-
+# Supplementary Figure 3: Tumor/FLAIR measurement analysis -----------------------------
+message("Supplementary Figure 3 deferred pending MRI interval and eligibility review. See mri_audit.md.")
 
 
 # UNUSED FIGURES -------------------------------------------------------
