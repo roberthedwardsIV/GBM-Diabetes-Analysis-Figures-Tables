@@ -1,5 +1,7 @@
 # Post-diagnosis insulin dose review
 
+This file describes the December 7 review in the public workbook. See the [December 17 clinical review](../Code/Revision_1/cohort_review.md#december-17-clinical-review) for updated counts from the restricted study data.
+
 The CSV identifies the 30 original Excel rows returned for chart review in December 2026. Row numbers refer to Sheet1 of Diabetics.xlsx at commit c2dee5c, including the header as row 1. The chart-review workbook and revised narratives are held separately by the study team. The published narrative and insulin start/end columns contain the earlier abstraction.
 
 Each CSV row includes the previous and returned cumulative units, the total reconstructed from the revised dosing summary, and the review decision. An explicit daily rate covers both dates of a documented course. An interval total counts once. A missing reconstructed total indicates that the chronology needs clarification.
