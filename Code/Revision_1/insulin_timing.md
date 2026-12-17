@@ -1,12 +1,13 @@
 # Insulin timing and survival in the diabetes cohort
 
-Run from the repository root with R, readxl and survival. The script reads the reconciled Data/Diabetics.xlsx from PR #1. Keep the study review file outside the repository. Direct stdout to a local file for the aggregate hazard ratios and 95% confidence intervals. Review messages go to stderr.
+Run from the repository root with R, readxl and survival. Point `GBM_REPO_ROOT` to the study folder containing the matching workbook and review CSV. The script writes aggregate hazard ratios and 95% confidence intervals to stdout and review messages to stderr. Keep the study files outside the public repository.
 
 ```sh
-Rscript --vanilla Code/Revision_1/insulin_timing.R /path/to/review.csv > /path/to/results.csv
+export GBM_REPO_ROOT=/path/to/study
+Rscript --vanilla Code/Revision_1/insulin_timing.R "$GBM_REPO_ROOT/Data/review.csv" --idh-sensitivity > /path/to/results.csv
 ```
 
-Add `--idh-sensitivity` after the review path to report each model in the historical registry and the confirmed IDH-wildtype subset. The registry retains unknown IDH and excludes known mutants. For the sensitivity subset, only `IDH_Type = 1` is eligible. Both cohorts use the same survival scenarios and model definitions.
+The optional `--idh-sensitivity` flag fits each model in the historical registry and the confirmed IDH-wildtype subset. The registry retains unknown IDH and excludes known mutants. For the sensitivity subset, only `IDH_Type = 1` is eligible. Both cohorts use the same survival scenarios and model definitions.
 
 ## Clinical inputs
 
@@ -16,9 +17,9 @@ Use the following numeric CSV header. Leave unknown fields empty. Each row must 
 original_excel_row,start_day,endpoint_day,event,active_at_diagnosis,prior_use
 ```
 
-- Include all 30 reviewed records. For the December 7 review, start_day is the first dated post-diagnosis dose in the revised dosing summary minus the diagnosis date, in calendar days. Use the revised chart dates for endpoint_day as well. Five revised summary starts differ from the start column (original rows 72, 86, 95, 121 and 142). Verify these against the charts. Other records use the earlier workbook start unless a reviewed offset is supplied.
-- Supply endpoint_day and event together. Use days from diagnosis to death for event 1 or to last known alive for event 0. Exact offsets are required for deaths with redacted dates. Check original rows 3, 32 and 106 before resolving their conflicting status and dates. The script uses exact days throughout.
-- Add a row for each remaining patient when clinical verification is available. active_at_diagnosis is 1 for insulin active at diagnosis and 0 for verified absence. The optional prior_use column updates pre-diagnosis history separately. Check prior use on row 95 and conflicts on rows 74, 96, 107 and 131.
+- Supply `start_day` for each record marked `reviewed` or `pending total`. It is the first documented post-diagnosis dose date minus the diagnosis date, in calendar days. A pending total can still have a verified start. The December 17 review covers 33 starts. Other records use workbook dates unless a reviewed offset is supplied.
+- Supply `endpoint_day` and `event` together. Use days from diagnosis to death for event 1 or to last known alive for event 0. Exact offsets are required for deaths with redacted dates. The corrected workbook resolves the three conflicting dates as censored.
+- Add a row for each remaining patient when clinical verification is available. Set `active_at_diagnosis` to 1 for verified use at diagnosis and 0 for verified absence. Leave it blank if unknown. The optional `prior_use` field refers to any earlier use. Prior use alone cannot establish whether treatment was active on diagnosis day.
 
 ## Model definitions
 
@@ -28,6 +29,6 @@ All comparisons are exploratory Cox models within the diabetes cohort, adjusted 
 2. Among patients with no prior use, the time-dependent model compares person-time after first initiation with person-time before or without initiation. Initiation persists as an exposure history even if therapy stops. Day-zero starts enter exposed. For same-day initiation and death after baseline, the event is assigned to the pre-initiation interval. Missing, negative or post-endpoint initiation times are excluded for reported users.
 3. The exploratory 14-day landmark model uses the same eligible cohort still followed beyond day 14. It compares initiation through day 14 inclusive with no initiation by that day. Follow-up begins at day 14. This window was selected for exploration and needs clinical agreement.
 
-Until conflicting endpoints are adjudicated, one scenario omits them and two sensitivity scenarios retain them as censored, using the last-follow-up date or the death-field date as the censoring time. Excluding all unresolved censored observations can select on outcome. These scenarios cannot establish which date is correct. Do not substitute their estimates for the primary result.
+The December 17 data produce a single adjudicated endpoint scenario. To reproduce the earlier sensitivity analyses, unset `GBM_REPO_ROOT` and use the historical review CSV with the public workbook. Only unresolved endpoints trigger the alternative scenarios that omit these records or censor them at either recorded date.
 
 The historical Figure 5 script remains available for comparison. This analysis does not use the Figure 6 dose denominator.

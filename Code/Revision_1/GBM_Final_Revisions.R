@@ -38,8 +38,25 @@ library(broom)
 
 # data import + formatting ------------------------------------------------------------
 gbm_root <- Sys.getenv("GBM_REPO_ROOT", ".")
-df <- read_excel(file.path(gbm_root, "Data", "Diabetics.xlsx"))
+diabetes_path <- file.path(gbm_root, "Data", "Diabetics.xlsx")
+df <- read_excel(diabetes_path)
 df$diabetes <- 1
+reviewed_severity <- "Complication_Count" %in% names(df)
+if (reviewed_severity) {
+  # Chart review confirmed that a blank code list means zero complications.
+  codes <- strsplit(coalesce(df$Diabetes_Complications, ""), ",", fixed = TRUE)
+  counts <- vapply(codes, function(x) sum(nzchar(trimws(x))), integer(1))
+  stopifnot(all(df$Complication_Count == counts))
+
+  # Match the workbook's 30-day months. The timing analysis uses exact days.
+  last <- read_excel(diabetes_path, range = cell_cols("E"), col_types = "date", na = "0")$Lost_to_FU_Date
+  censored <- df$Status == 0
+  stopifnot(all(is.na(df$Death_Date) == censored), all(!is.na(last) == censored))
+  endpoint <- as.Date(df$Death_Date)
+  endpoint[censored] <- as.Date(last[censored])
+  days <- as.numeric(endpoint - as.Date(df$GBM_Diagnosis_Date))
+  stopifnot(all(df$Status %in% 0:1), all(days > 0), all(df$Survival_months == round(days / 30, 1)))
+}
 if (!all(c("Insulin_Dose_Review_Status", "Documented_Post_Dx_Insulin_Days") %in% names(df))) {
   df$Insulin_Dose_Review_Status <- "pending denominator"
   df$Documented_Post_Dx_Insulin_Days <- NA_real_
@@ -79,6 +96,7 @@ all_patients <- bind_rows(
 
 all_patients <- all_patients %>%
   mutate(
+    Ki67 = na_if(Ki67, 0),
     Baseline_KPS = replace(Baseline_KPS, which(Baseline_KPS == 0 & Survival_months > 0), NA_real_),
     `Sex` = factor(`Sex`, levels=c(1,2), labels=c("Male","Female")),
     `Resection Status` = factor(`Resection_Status`, levels=c(0,1,2), labels=c("None", "STR","GTR")),
@@ -209,7 +227,7 @@ table1 <-
   modify_table_body(
     ~ .x %>%
       dplyr::mutate(
-        label = ifelse(grepl("80", label) & !grepl("61", label), "&gt;80", label),
+        label = ifelse(label == ">80", "&gt;80", label),
         label = ifelse(var_type == "continuous", "Median", label),
         row_type = ifelse(var_type == "continuous", "level", row_type),
         p_fmt = ifelse(is.na(p.value), NA_character_, 
@@ -630,10 +648,9 @@ BCD
 EFG
 "
 figure2_legend <- paste0(
-  "**Figure 2**: Kaplan-Mier survival and prognostic factors in non-diabetic and diabetic patients with glioblastoma.",
-  " Non-diabetics had a longer median OS than diabetics **(A)**.",
-  " Among the diabetics, age **(B)**, baseline KPS **(D)** and resection status **(E)** were ",
-  "significant prognostic factors, but not sex **(C)**, *MGMT* promoter methylation status **(F)**, or Ki-67 index **(G)**."
+  "**Figure 2**. Kaplan-Meier survival by diabetes status **(A)** and, among patients with diabetes, ",
+  "by age **(B)**, sex **(C)**, baseline KPS **(D)**, resection status **(E)**, ",
+  "*MGMT* promoter methylation **(F)** and measured Ki-67 index **(G)**."
 )
 
 combined_fig2 <- (pA$plot + pB$plot + pC$plot + pD$plot + pE$plot + pF$plot + pG$plot) +
@@ -855,15 +872,11 @@ p3e <- fig3_km_helper(fit_3e, f3e_df, "Cohort", c("Non-Diabetic", "Diabetic (Non
                       palette_colors = c("#E64B35FF", "#4DBBD5FF"))
 
 figure3_legend <- paste0(
-  "**Figure 3**: Insulin usage in diabetic patients with glioblastoma. ",
-  "Kaplan-Meier survival among non-diabetics, non-insulin-using diabetics, and insulin-using diabetics **(A)**. ",
-  "Cox proportional hazard ratio of all diabetics, non-insulin-using diabetics and insulin-using diabetics, ",
-  "adjusted using significant covariates for diabetics (upper panel: age, KPS and resection status) and ",
-  "those significant for non-diabetics (lower panel: age, KPS, resection status, *MGMT* status and treatment) **(B)**. ",
-  "Insulin-using diabetics had a shortened survival compared to non-diabetics **(C)** and ",
-  "non-insulin-using diabetics **(D)**. There was no survival difference between non-diabetics and ",
-  "non-insulin-using diabetics **(E)**.")
-
+  "**Figure 3**. Historical comparisons by diabetes and any recorded insulin use before or after diagnosis. ",
+  "**(A)** Kaplan-Meier curves. **(B)** Cox models adjusted for age, KPS and resection status, ",
+  "with additional adjustment for *MGMT* and treatment in the lower panel. ",
+  "**(C–E)** Pairwise comparisons. Groups use information accrued during follow-up."
+)
 
 layout_fig3 <- "
 AAABBB
@@ -1097,15 +1110,11 @@ p4e <- fig4_km_helper(fit_4e, f4e_df, "Cohort", c("Neither", "Both"), tag_label 
                       palette_colors = c("#4DBBD5FF", "#F39B7FFF"))
 
 figure4_legend <- paste0(
-  "**Figure 4**: The influence of insulin versus non-insulin diabetes medication (NIDM) on ",
-  "patient survival. Kaplan-Meier survival showed a difference among patients using ",
-  "insulin, NIDM, both and neither **(A)**. Cox proportional hazard ratio among patients using ",
-  "insulin, NIDM, both or neither, adjusted using significant covariates for diabetics (upper ",
-  "panel: age, KPS and resection status) and those significant for non-diabetics (lower ",
-  "panel: age, KPS, resection status, *MGMT* status and treatment) **(B)**. Shortened survival ",
-  "was observed in patients using insulin compared to those using NIDM **(C)** or neither **(D)**. ",
-  "There is a trend favoring patients using neither over those using both insulin and NIDM **(E)**.")
-
+  "**Figure 4**. Historical comparisons by use of insulin and non-insulin diabetes medication (NIDM). ",
+  "**(A)** Kaplan-Meier curves. **(B)** Cox models adjusted for age, KPS and resection status, ",
+  "with additional adjustment for *MGMT* and treatment in the lower panel. ",
+  "**(C–E)** Pairwise comparisons. Insulin use includes treatment before or after diagnosis."
+)
 
 layout_fig4 <- "
 AAABBB
@@ -1343,16 +1352,10 @@ p5e <- fig5_km_helper(fit_5e, f5e_df, "Cohort", c("+/+", "-/+"), tag_label = "E"
 
 
 figure5_legend <- paste0(
-  "**Figure 5**: Pre- and post-diagnosis use of insulin among diabetics. Kaplan-Meier ",
-  "survival among diabetic patients who did not use insulin (-/-) or used before and after ",
-  "(+/+), only after (-/+) or only before diagnosis (+/-) **(A)**. Cox proportional hazard ratio of ",
-  "-/-, +/+, -/+ or +/- groups, adjusted using significant covariates for diabetics (upper ",
-  "panel: age, KPS and resection status) and those significant for non-diabetics (lower ",
-  "panel: age, KPS, resection status, *MGMT* status and treatment) **(B)**. Diabetics who did ",
-  "not use insulin (-/-) had significantly prolonged survival compared to those who used ",
-  "before and after (+/+) **(C)** and those who used only after (-/+) diagnosis **(D)**. But there ",
-  "was no survival difference between those who used insulin after (-/+) and before and ",
-  "after (+/+) diagnosis **(E)**."
+  "**Figure 5**. Historical comparisons by recorded insulin use before and after diagnosis (+ for use, − for no use). ",
+  "**(A)** Kaplan-Meier curves. **(B)** Cox models adjusted for age, KPS and resection status, ",
+  "with additional adjustment for *MGMT* and treatment in the lower panel. ",
+  "**(C–E)** Pairwise comparisons. Prior use includes any earlier treatment. Post-diagnosis use depends on follow-up."
 )
 
 layout_fig5 <- "
@@ -1590,11 +1593,8 @@ p_s1c <- fig4_km_helper(
 )
 
 supp_figure1_legend <- paste0(
-  "**Supplementary Figure 1**: Additional analysis on the influence of insulin versus non-insulin",
-  " diabetes medications (NIDM) on patient survival. Compared to patients using ",
-  "both insulin and NIDM, there is a trend favoring those using NIDM only **(A)**. No ",
-  "difference was seen in survival between patients using NIDM and neither **(B)**, or ",
-  "between those using insulin only and both insulin and NIDM **(D)**." 
+  "**Supplementary Figure 1**. Historical comparisons of insulin and non-insulin diabetes medication (NIDM). ",
+  "**(A)** NIDM alone versus both. **(B)** Neither versus NIDM alone. **(C)** Insulin alone versus both."
 )
 
 layout_sfig1 <- "
@@ -1629,148 +1629,130 @@ ggsave(
 )
 
 # Supplementary Figure 2: HbA1c, Steroid Dosing + Complication Count histograms --------------------------------------------
-#make sure wilcoxon is spelled out
-#chi-squared test spelled out
-#make sure HD (>4mg) and LD (<= 4 mg)
-supp_fig2_df <- diabetic %>%
-  filter(!is.na(Post_Diagnosis_Insulin)) %>%
-  mutate(
-    Insulin_Group = factor(Post_Diagnosis_Insulin, levels = c(0, 1), labels = c("No Insulin", "Insulin")),
-    Complication_Count = na_if(vapply(strsplit(Diabetes_Complications, ",", fixed = TRUE),
-      function(codes) sum(nzchar(trimws(codes), keepNA = TRUE)), integer(1)), 0L)
+if (!reviewed_severity) {
+  message("Supplementary Figure 2 deferred. The historical workbook predates the severity realignment.")
+} else {
+  supp_fig2_df <- diabetic %>%
+    filter(!is.na(Post_Diagnosis_Insulin)) %>%
+    mutate(
+      Insulin_Group = factor(Post_Diagnosis_Insulin, levels = c(0, 1), labels = c("No Insulin", "Insulin")),
+      hba1c_day = as.numeric(as.Date(Baseline_HA1c_Date) - as.Date(GBM_Diagnosis_Date))
+    )
+
+  supp_fig2_comp <- supp_fig2_df %>% filter(!is.na(Complication_Count))
+  wilcox_comp <- wilcox.test(Complication_Count ~ Insulin_Group, data = supp_fig2_comp, exact = FALSE)
+
+  supp_fig2_df_hba1c <- supp_fig2_df %>%
+    filter(Baseline_HA1c > 0, between(hba1c_day, -90, 0))
+  wilcox_HbA1c <- wilcox.test(Baseline_HA1c ~ Insulin_Group, data = supp_fig2_df_hba1c, exact = FALSE)
+
+  supp_fig2_dex <- supp_fig2_df %>%
+    filter(!is.na(Average_Dex_Dose)) %>%
+    mutate(Dex_HD_LD = if_else(Average_Dex_Dose <= 4, "Low Dose (<= 4mg)", "High Dose (> 4mg)"))
+  wilcox_dex <- wilcox.test(Average_Dex_Dose ~ Insulin_Group, data = supp_fig2_dex)
+  chisq_dex_hdld <- chisq.test(with(supp_fig2_dex, table(Dex_HD_LD, Insulin_Group)))
+
+  severity_summary <- supp_fig2_df %>%
+    group_by(Insulin_Group) %>%
+    summarise(
+      patients = n(), any_complication = sum(Complication_Count > 0),
+      hba1c_before = sum(Baseline_HA1c > 0 & between(hba1c_day, -90, -1), na.rm = TRUE),
+      hba1c_day_zero = sum(Baseline_HA1c > 0 & hba1c_day == 0, na.rm = TRUE),
+      hba1c_after = sum(Baseline_HA1c > 0 & hba1c_day > 0, na.rm = TRUE),
+      dex_recorded = sum(!is.na(Average_Dex_Dose)), .groups = "drop"
+    )
+  write.csv(severity_summary, "severity_summary.csv", row.names = FALSE)
+
+  group_scale <- function(data) {
+    sizes <- tapply(data$n, data$Insulin_Group, sum)
+    scale_fill_manual(values = c("No Insulin" = "#1f77b4", "Insulin" = "#d62728"),
+                      labels = sprintf("%s (n = %d)", names(sizes), sizes))
+  }
+
+  supp2_theme <- theme_bw() + theme(
+    plot.title = element_text(face = "bold", hjust = 0.5, size = 11),
+    legend.position = "bottom",
+    legend.title = element_blank(),
+    panel.grid.minor = element_blank()
   )
 
-complication_availability <- with(supp_fig2_df, table(
-  Insulin_Group, Complication_Data = factor(is.na(Complication_Count),
-    levels = c(FALSE, TRUE), labels = c("Observed", "Missing"))
-))
-print(complication_availability)
+  # Graph A: Complications
+  df_A <- supp_fig2_comp %>%
+    count(Insulin_Group, Complication_Count) %>%
+    tidyr::complete(Insulin_Group, Complication_Count, fill = list(n = 0)) %>%
+    group_by(Insulin_Group) %>%
+    mutate(pct = n / sum(n)) %>%
+    ungroup()
 
-supp_fig2_comp <- supp_fig2_df %>% filter(!is.na(Complication_Count))
-wilcox_comp <- wilcox.test(Complication_Count ~ Insulin_Group, data = supp_fig2_comp)
-chisq_comp <- chisq.test(with(supp_fig2_comp, table(Complication_Count, Insulin_Group)))
-
-supp_fig2_dex <- supp_fig2_df %>%
-  filter(!is.na(Average_Dex_Dose)) %>%
-  mutate(Dex_HD_LD = if_else(Average_Dex_Dose <= 4, "Low Dose (<= 4mg)", "High Dose (> 4mg)"))
-wilcox_dex <- wilcox.test(Average_Dex_Dose ~ Insulin_Group, data = supp_fig2_dex)
-chisq_dex_hdld <- chisq.test(with(supp_fig2_dex, table(Dex_HD_LD, Insulin_Group)))
-
-supp_fig2_df_hba1c <- supp_fig2_df %>% filter(!is.na(Baseline_HA1c) & Baseline_HA1c > 0)
-wilcox_HbA1c <- wilcox.test(Baseline_HA1c ~ Insulin_Group, data = supp_fig2_df_hba1c)
-
-supp2_theme <- theme_bw() + theme(
-  plot.title = element_text(face = "bold", hjust = 0.5, size = 11),
-  legend.position = "bottom",
-  legend.title = element_blank(),
-  panel.grid.minor = element_blank()
-)
-
-# Graph A: Complications
-df_A <- supp_fig2_comp %>%
-  count(Insulin_Group, Complication_Count) %>%
-  tidyr::complete(Insulin_Group, Complication_Count, fill = list(n = 0)) %>%
-  group_by(Insulin_Group) %>%
-  mutate(pct = n / sum(n)) %>%
-  ungroup()
-
-supp2_A <- ggplot(df_A, aes(x = factor(Complication_Count), y = pct, fill = Insulin_Group)) +
-  geom_col(position = position_dodge(width = 0.8), width = 0.8, color = "black") +
-  scale_fill_manual(values = c("No Insulin" = "#1f77b4", "Insulin" = "#d62728")) +
-  scale_y_continuous(labels = scales::percent) +
-  scale_x_discrete(name = "Number of Complications") +
-  labs(tag = "A", title = "Diabetic Complication Count", y = "Percentage of Group") +
-  annotate("text", x = Inf, y = Inf, hjust = 1, vjust = 1, size = 3.5,
-           label = sprintf("\nWilcoxon p = %.4f  \nChi-squared p = %.4f  ", wilcox_comp$p.value, chisq_comp$p.value)) +
-  supp2_theme
+  supp2_A <- ggplot(df_A, aes(x = factor(Complication_Count), y = pct, fill = Insulin_Group)) +
+    geom_col(position = position_dodge(width = 0.8), width = 0.8, color = "black") +
+    group_scale(df_A) +
+    scale_y_continuous(labels = scales::percent) +
+    scale_x_discrete(name = "Number of Complications") +
+    labs(tag = "A", title = "Diabetic Complication Count", y = "Percentage of Group") +
+    annotate("text", x = Inf, y = Inf, hjust = 1, vjust = 1, size = 3.5,
+             label = sprintf("\nWilcoxon p = %.4f  ", wilcox_comp$p.value)) +
+    supp2_theme
 
 
-# Graph B: HbA1c (Previously C)
-df_B <- supp_fig2_df_hba1c %>%
-  filter(!is.na(Baseline_HA1c)) %>%
-  mutate(Bin_Start = floor(Baseline_HA1c),
-         Bin_Mid = Bin_Start + 0.5) %>%
-  count(Insulin_Group, Bin_Mid) %>%
-  tidyr::complete(Insulin_Group, Bin_Mid, fill = list(n = 0)) %>%
-  group_by(Insulin_Group) %>%
-  mutate(pct = n / sum(n)) %>%
-  ungroup()
+  # Graph B: HbA1c (Previously C)
+  df_B <- supp_fig2_df_hba1c %>%
+    mutate(Bin_Start = floor(Baseline_HA1c),
+           Bin_Mid = Bin_Start + 0.5) %>%
+    count(Insulin_Group, Bin_Mid) %>%
+    tidyr::complete(Insulin_Group, Bin_Mid, fill = list(n = 0)) %>%
+    group_by(Insulin_Group) %>%
+    mutate(pct = n / sum(n)) %>%
+    ungroup()
 
-supp2_B <- ggplot(df_B, aes(x = Bin_Mid, y = pct, fill = Insulin_Group)) +
-  geom_col(position = position_dodge(width = 0.8), width = 0.8, color = "black") +
-  scale_fill_manual(values = c("No Insulin" = "#1f77b4", "Insulin" = "#d62728")) +
-  scale_y_continuous(labels = scales::percent) +
-  scale_x_continuous(name = "HbA1c (%)", breaks = seq(4, 16, by = 2)) +
-  labs(tag = "B", title = "Baseline HbA1c", y = "Percentage of Group") +
-  annotate("text", x = Inf, y = Inf, hjust = 1, vjust = 1, size = 3.5,
-           label = sprintf("\nWilcoxon p = %.4f  ", wilcox_HbA1c$p.value)) +
-  supp2_theme
+  supp2_B <- ggplot(df_B, aes(x = Bin_Mid, y = pct, fill = Insulin_Group)) +
+    geom_col(position = position_dodge(width = 0.8), width = 0.8, color = "black") +
+    group_scale(df_B) +
+    scale_y_continuous(labels = scales::percent) +
+    scale_x_continuous(name = "HbA1c (%)", breaks = seq(4, 16, by = 2)) +
+    labs(tag = "B", title = "HbA1c at or before diagnosis", y = "Percentage of Group") +
+    annotate("text", x = Inf, y = Inf, hjust = 1, vjust = 1, size = 3.5,
+             label = sprintf("\nWilcoxon p = %.4f  ", wilcox_HbA1c$p.value)) +
+    supp2_theme
 
 
-# Graph C: Steroid Dose (Previously B)
-df_C <- supp_fig2_dex %>%
-  mutate(Bin_Start = floor(Average_Dex_Dose / 2.5) * 2.5,
-         Bin_Mid = Bin_Start + 1.25) %>%
-  count(Insulin_Group, Bin_Mid) %>%
-  tidyr::complete(Insulin_Group, Bin_Mid, fill = list(n = 0)) %>%
-  group_by(Insulin_Group) %>%
-  mutate(pct = n / sum(n)) %>%
-  ungroup()
+  # Graph C: Steroid Dose (Previously B)
+  df_C <- supp_fig2_dex %>%
+    mutate(Bin_Start = floor(Average_Dex_Dose / 2.5) * 2.5,
+           Bin_Mid = Bin_Start + 1.25) %>%
+    count(Insulin_Group, Bin_Mid) %>%
+    tidyr::complete(Insulin_Group, Bin_Mid, fill = list(n = 0)) %>%
+    group_by(Insulin_Group) %>%
+    mutate(pct = n / sum(n)) %>%
+    ungroup()
 
-supp2_C <- ggplot(df_C, aes(x = Bin_Mid, y = pct, fill = Insulin_Group)) +
-  geom_col(position = position_dodge(width = 2.0), width = 2.0, color = "black") +
-  scale_fill_manual(values = c("No Insulin" = "#1f77b4", "Insulin" = "#d62728")) +
-  scale_y_continuous(labels = scales::percent) +
-  scale_x_continuous(name = "Average Dexamethasone Dose (mg/day)", breaks = seq(0, 30, by = 5)) +
-  labs(tag = "C", title = "Average Dexamethasone Dose (Cutoff = 4mg/day)", y = "Percentage of Group") +
-  annotate("text", x = Inf, y = Inf, hjust = 1, vjust = 1, size = 3.5,
-           label = sprintf("\nWilcoxon p = %.4f  \nHigh vs Low Dose Chi-squared p = %.4f  ", wilcox_dex$p.value, chisq_dex_hdld$p.value)) +
-  supp2_theme
+  supp2_C <- ggplot(df_C, aes(x = Bin_Mid, y = pct, fill = Insulin_Group)) +
+    geom_col(position = position_dodge(width = 2.0), width = 2.0, color = "black") +
+    group_scale(df_C) +
+    scale_y_continuous(labels = scales::percent) +
+    scale_x_continuous(name = "Average Dexamethasone Dose (mg/day)", breaks = seq(0, 30, by = 5)) +
+    labs(tag = "C", title = "Dexamethasone during follow-up", y = "Percentage of Group") +
+    annotate("text", x = Inf, y = Inf, hjust = 1, vjust = 1, size = 3.5,
+             label = sprintf("\nWilcoxon p = %.4f  \n4 mg/day split, χ² p = %.4f  ", wilcox_dex$p.value, chisq_dex_hdld$p.value)) +
+    supp2_theme
 
-supp_figure2_legend <- paste0(
-  "**Supplementary Figure 2**: Recorded complications **(A)**, HbA1c **(B)**, and average ",
-  "dexamethasone dose **(C)** by insulin use within the diabetes cohort. ",
-  sprintf("Complication counts were missing for %d nonusers and %d insulin users. ",
-          complication_availability["No Insulin", "Missing"],
-          complication_availability["Insulin", "Missing"]),
-  "Each panel uses patients with a recorded value for that measure."
-)
-
-layout_sfig2 <- "
-ABC
-"
-
-combined_sfig2 <- (supp2_A + supp2_B + supp2_C) +
-  plot_layout(design = layout_sfig2) +
-  plot_annotation(
-    title = 'Supplementary Figure 2',
-    caption = supp_figure2_legend,
-    theme = theme(
-      plot.title = element_text(size = 20, face = "bold", color = "black"),
-      plot.caption = element_textbox_simple(
-        size = 20,
-        lineheight = 1.2,
-        padding = margin(t = 10, r = 10, b = 10, l = 10),
-        margin = margin(t = 20, r = 0, b = 0, l = 0),
-        fill = "white"
+  supp_figure2_legend <- paste0(
+    "Groups reflect post-diagnosis insulin use. **(A)** Blank complication lists count as zero. ",
+    "**(B)** HbA1c includes the 90 days before diagnosis and diagnosis day. ",
+    "**(C)** Dexamethasone is averaged over follow-up. Percentages use each panel’s observed group totals."
+  )
+  combined_sfig2 <- (supp2_A + supp2_B + supp2_C) +
+    plot_layout(nrow = 1) +
+    plot_annotation(
+      title = "Supplementary Figure 2",
+      caption = supp_figure2_legend,
+      theme = theme(
+        plot.title = element_text(size = 18, face = "bold"),
+        plot.caption = element_textbox_simple(size = 13, lineheight = 1.15, margin = margin(t = 12))
       )
     )
-  )
-
-ggsave(
-  filename = "Supplementary Figure 2.png",
-  plot = combined_sfig2,
-  device = "png",
-  width = 14,
-  height = 7,
-  units = "in",
-  dpi = 300
-)
-
-
-
-
-
+  ggsave("Supplementary Figure 2.png", combined_sfig2, width = 14, height = 6, dpi = 300)
+}
 
 # Supplementary Figure 3: Tumor/FLAIR measurement analysis -----------------------------
 message("Supplementary Figure 3 deferred pending MRI interval and eligibility review. See mri_audit.md.")
@@ -2257,7 +2239,6 @@ table1 <-
   modify_table_body(
     ~ .x %>%
       dplyr::mutate(
-        label = ifelse(grepl("80", label) & !grepl("61", label), ">80", label), 
         label = ifelse(var_type == "continuous", "Median", label),
         row_type = ifelse(var_type == "continuous", "level", row_type),
         p_fmt = ifelse(is.na(p.value), NA_character_, 

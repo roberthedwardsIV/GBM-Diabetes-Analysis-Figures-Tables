@@ -30,7 +30,7 @@ read_cohort <- function(path, review_path) {
   d$start[d$post == 0] <- NA_real_
   d$end <- ifelse(d$event == 1, d$death, d$last)
   d$pending <- d$event == 0 & !is.na(d$death)
-  revised <- which(x$Insulin_Dose_Review_Status == "reviewed")
+  revised <- which(x$Insulin_Dose_Review_Status %in% c("reviewed", "pending total"))
   review <- read.csv(review_path, colClasses = "numeric")
   stopifnot(identical(setdiff(names(review), "prior_use"), c("original_excel_row", "start_day", "endpoint_day",
                                      "event", "active_at_diagnosis")),
@@ -130,7 +130,13 @@ main <- function(args) {
       (length(args) == 2L && args[2] != "--idh-sensitivity")) {
     stop("Usage: Rscript Code/Revision_1/insulin_timing.R REVIEW.csv [--idh-sensitivity]")
   }
-  d <- read_cohort("Data/Diabetics.xlsx", args[1])
+  root <- Sys.getenv("GBM_REPO_ROOT", ".")
+  path <- file.path(root, "Data", "Diabetics.xlsx")
+  paired <- file.path(dirname(args[1]), "Diabetics.xlsx")
+  if (file.exists(paired) && normalizePath(paired) != normalizePath(path)) {
+    stop("The review CSV is beside a different workbook. Set GBM_REPO_ROOT to the matching study folder.")
+  }
+  d <- read_cohort(path, args[1])
   d <- subset(d, !idh %in% 2)
   message("Pending endpoint rows: ", paste(d$row[d$pending], collapse = ", "))
   message("Unknown prior exposure: ", paste(d$row[is.na(d$prior)], collapse = ", "))
